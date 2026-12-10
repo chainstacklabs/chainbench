@@ -2,6 +2,7 @@ import logging
 import time
 import traceback
 import typing as t
+from pathlib import Path
 
 import gevent
 from locust import User, events
@@ -13,6 +14,7 @@ from locust.runners import STATE_CLEANUP, MasterRunner, WorkerRunner
 from chainbench.test_data import Block, EvmTestData, TestData
 from chainbench.test_data.blockchain import BlockNotFoundError, InvalidBlockError
 from chainbench.test_data.evm import ChainId
+from chainbench.test_data.file import TestDataFile, TestDataFileError
 from chainbench.user.common import all_methods
 from chainbench.util.timer import Timer
 
@@ -69,6 +71,20 @@ def cli_custom_arguments(parser: LocustArgumentParser):
         type=int,
         default=None,
         help="Last block number to be used for fetching test data.",
+        include_in_web_ui=False,
+    )
+    parser.add_argument(
+        "--test-data-file",
+        type=str,
+        default=None,
+        help="Load test data from a file saved with --save-test-data instead of fetching it.",
+        include_in_web_ui=False,
+    )
+    parser.add_argument(
+        "--save-test-data",
+        type=str,
+        default=None,
+        help="Save the test data used by this run to a file, to reuse with --test-data-file.",
         include_in_web_ui=False,
     )
 
@@ -165,6 +181,104 @@ def on_receive_block(environment: Environment, msg: Message, **kwargs):
                     logger.info(f"Block {block.block_number} received from master and updated in test data")
 
 
+def load_test_data_from_file(
+    master_runner: MasterRunner,
+    user_test_data: TestData,
+    test_data_class_name: str,
+    data_file: TestDataFile,
+    test_data: dict[str, t.Any],
+) -> None:
+    """Load test data saved by an earlier run and send it to the workers."""
+    if isinstance(user_test_data, EvmTestData):
+        if test_data_class_name not in data_file.chain_id:
+            raise TestDataFileError(f"Test data file has no chain id for {test_data_class_name}")
+        chain_id = data_file.chain_id[test_data_class_name]
+        target_chain_id = user_test_data.fetch_chain_id()
+        if target_chain_id != chain_id:
+            raise TestDataFileError(
+                f"Test data file was saved from chain id {chain_id}, but the target is on chain id {target_chain_id}"
+            )
+        user_test_data.init_network(chain_id)
+        logger.info(f"Target endpoint network is {user_test_data.network.name}")
+        print(f"Target endpoint network is {user_test_data.network.name}")
+        test_data["chain_id"] = {test_data_class_name: chain_id}
+    try:
+        user_test_data.init_data_from_json(data_file.get(test_data_class_name))
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise TestDataFileError(
+            f"Test data file has malformed data for {test_data_class_name}: {type(e).__name__}: {e}"
+        ) from e
+    if not user_test_data.data.blocks:
+        raise TestDataFileError(f"Test data file has no blocks for {test_data_class_name}")
+    # Send the data the way fetch_test_data does, block by block: one message with every block could exceed the
+    # size limit of a Locust message for the largest data sizes
+    blocks = user_test_data.data.blocks
+    user_test_data.data.blocks, user_test_data.data.block_numbers = [], []
+    test_data[test_data_class_name] = user_test_data.data.to_json()
+    user_test_data.data.blocks, user_test_data.data.block_numbers = blocks, [b.block_number for b in blocks]
+    send_msg_to_workers(master_runner, "test_data", test_data)
+    for block in blocks:
+        send_msg_to_workers(master_runner, "block_data", {test_data_class_name: block.to_json()})
+    created = f", saved {data_file.created_at}" if data_file.created_at else ""
+    message = f"Loaded test data from {data_file.source}{created}: {user_test_data.data.stats()}"
+    logger.info(message)
+    print(message)
+
+
+def fetch_test_data(
+    master_runner: MasterRunner,
+    parsed_options: t.Any,
+    user_test_data: TestData,
+    test_data_class_name: str,
+    test_data: dict[str, t.Any],
+) -> None:
+    """Fetch test data from the reference node and send it to the workers block by block."""
+    if isinstance(user_test_data, EvmTestData):
+        chain_id: ChainId = user_test_data.fetch_chain_id()
+        user_test_data.init_network(chain_id)
+        logger.info(f"Target endpoint network is {user_test_data.network.name}")
+        print(f"Target endpoint network is {user_test_data.network.name}")
+        test_data["chain_id"] = {test_data_class_name: chain_id}
+    user_test_data.init_data(parsed_options)
+    test_data[test_data_class_name] = user_test_data.data.to_json()
+    send_msg_to_workers(master_runner, "test_data", test_data)
+    print("Fetching blocks...")
+    if parsed_options.use_latest_blocks:
+        print(f"Using latest {user_test_data.data.size.blocks_len} blocks as test data")
+        logger.info(f"Using latest {user_test_data.data.size.blocks_len} blocks as test data")
+        for block_number in range(user_test_data.data.block_range.start, user_test_data.data.block_range.end + 1):
+            block = None
+            try:
+                block = user_test_data.fetch_block(block_number)
+            except (BlockNotFoundError, InvalidBlockError):
+                pass
+            while block is None:
+                try:
+                    block = user_test_data.fetch_latest_block()
+                except (BlockNotFoundError, InvalidBlockError):
+                    pass
+            user_test_data.data.push_block(block)
+            block_data = {test_data_class_name: block.to_json()}
+            send_msg_to_workers(master_runner, "block_data", block_data)
+            print(user_test_data.data.stats(), end="\r")
+        else:
+            print(user_test_data.data.stats(), end="\r")
+            print("\n")  # new line after progress display upon exiting loop
+    else:
+        while user_test_data.data.size.blocks_len > len(user_test_data.data.blocks):
+            try:
+                block = user_test_data.fetch_random_block(user_test_data.data.block_numbers)
+            except (BlockNotFoundError, InvalidBlockError):
+                continue
+            user_test_data.data.push_block(block)
+            block_data = {test_data_class_name: block.to_json()}
+            send_msg_to_workers(master_runner, "block_data", block_data)
+            print(user_test_data.data.stats(), end="\r")
+        else:
+            print(user_test_data.data.stats(), end="\r")
+            print("\n")  # new line after progress display upon exiting loop
+
+
 # Listener for the init event
 def on_init(environment: Environment, **_kwargs):
     # It will be called for any runner (master, worker, local)
@@ -196,6 +310,11 @@ def on_init(environment: Environment, **_kwargs):
                 raise exit(1)
             time.sleep(1)
         try:
+            parsed_options = environment.parsed_options
+            data_file_path: str | None = getattr(parsed_options, "test_data_file", None)
+            save_path: str | None = getattr(parsed_options, "save_test_data", None)
+            data_file = TestDataFile.load(Path(data_file_path)) if data_file_path else None
+            data_to_save = TestDataFile()
             test_data: dict[str, t.Any] = {}
             for user in environment.runner.user_classes:
                 if not hasattr(user, "test_data"):
@@ -207,60 +326,28 @@ def on_init(environment: Environment, **_kwargs):
                         continue
                     logger.info(f"Initializing test data for {test_data_class_name}")
                     print(f"Initializing test data for {test_data_class_name}")
-                    if environment.parsed_options:
-                        ref_node_url = (
-                            environment.parsed_options.ref_url
-                            if environment.parsed_options.ref_url is not None
-                            else environment.host
-                        )
+                    if parsed_options:
+                        # A loaded file is checked against the target; --ref-url only matters when fetching
+                        if data_file is None and parsed_options.ref_url is not None:
+                            ref_node_url = parsed_options.ref_url
+                        else:
+                            ref_node_url = environment.host
                         if ref_node_url is not None:
                             user_test_data.init_http_client(ref_node_url)
-                        if isinstance(user_test_data, EvmTestData):
-                            chain_id: ChainId = user_test_data.fetch_chain_id()
-                            user_test_data.init_network(chain_id)
-                            logger.info(f"Target endpoint network is {user_test_data.network.name}")
-                            print(f"Target endpoint network is {user_test_data.network.name}")
-                            test_data["chain_id"] = {test_data_class_name: chain_id}
-                        user_test_data.init_data(environment.parsed_options)
-                        test_data[test_data_class_name] = user_test_data.data.to_json()
-                        send_msg_to_workers(environment.runner, "test_data", test_data)
-                        print("Fetching blocks...")
-                        if environment.parsed_options.use_latest_blocks:
-                            print(f"Using latest {user_test_data.data.size.blocks_len} blocks as test data")
-                            logger.info(f"Using latest {user_test_data.data.size.blocks_len} blocks as test data")
-                            for block_number in range(
-                                user_test_data.data.block_range.start, user_test_data.data.block_range.end + 1
-                            ):
-                                block = None
-                                try:
-                                    block = user_test_data.fetch_block(block_number)
-                                except (BlockNotFoundError, InvalidBlockError):
-                                    pass
-                                while block is None:
-                                    try:
-                                        block = user_test_data.fetch_latest_block()
-                                    except (BlockNotFoundError, InvalidBlockError):
-                                        pass
-                                user_test_data.data.push_block(block)
-                                block_data = {test_data_class_name: block.to_json()}
-                                send_msg_to_workers(environment.runner, "block_data", block_data)
-                                print(user_test_data.data.stats(), end="\r")
-                            else:
-                                print(user_test_data.data.stats(), end="\r")
-                                print("\n")  # new line after progress display upon exiting loop
+                        if data_file is not None:
+                            load_test_data_from_file(
+                                environment.runner, user_test_data, test_data_class_name, data_file, test_data
+                            )
                         else:
-                            while user_test_data.data.size.blocks_len > len(user_test_data.data.blocks):
-                                try:
-                                    block = user_test_data.fetch_random_block(user_test_data.data.block_numbers)
-                                except (BlockNotFoundError, InvalidBlockError):
-                                    continue
-                                user_test_data.data.push_block(block)
-                                block_data = {test_data_class_name: block.to_json()}
-                                send_msg_to_workers(environment.runner, "block_data", block_data)
-                                print(user_test_data.data.stats(), end="\r")
-                            else:
-                                print(user_test_data.data.stats(), end="\r")
-                                print("\n")  # new line after progress display upon exiting loop
+                            fetch_test_data(
+                                environment.runner, parsed_options, user_test_data, test_data_class_name, test_data
+                            )
+                        if save_path:
+                            data_to_save.test_data[test_data_class_name] = user_test_data.data.to_json()
+                            if "chain_id" in test_data and test_data_class_name in test_data["chain_id"]:
+                                data_to_save.chain_id[test_data_class_name] = test_data["chain_id"][
+                                    test_data_class_name
+                                ]
                     logger.info("Test data is ready")
                     send_msg_to_workers(environment.runner, "release_lock", {})
                     user_test_data.release_lock()
@@ -271,6 +358,15 @@ def on_init(environment: Environment, **_kwargs):
             environment.runner.quit()
             raise exit(1)
         else:
+            if save_path:
+                # The test can run without the file, so a failed save is not fatal
+                try:
+                    data_to_save.save(Path(save_path))
+                    logger.info(f"Test data saved to {save_path}")
+                    print(f"Test data saved to {save_path}")
+                except OSError as e:
+                    logger.warning(f"Could not save test data to {save_path}: {e}")
+                    print(f"WARNING: Could not save test data to {save_path}: {e}")
             if environment.web_ui:
                 print(f"Web UI started at: " f"http://{environment.runner.master_bind_host}:8089")
                 logger.info(f"Web UI started at: " f"http://{environment.runner.master_bind_host}:8089")
