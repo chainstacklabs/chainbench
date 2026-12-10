@@ -78,6 +78,7 @@ class HttpClient:
         rpc_version: str = "2.0",
         timeout: int = 360,
         error_level: HttpErrorLevel = HttpErrorLevel.ClientError,
+        concurrency: int = 1,
     ):
         self._rpc_version = rpc_version
         self._host = URL(host)
@@ -88,7 +89,9 @@ class HttpClient:
             password = username_password[1]
             self._general_headers["Authorization"] = f"{basic_auth(username, password)}"
 
-        self._client = HTTPClient.from_url(self._host, connection_timeout=120, network_timeout=timeout)
+        self._client = HTTPClient.from_url(
+            self._host, connection_timeout=120, network_timeout=timeout, concurrency=concurrency
+        )
         self.error_level = error_level
 
     @property

@@ -256,6 +256,37 @@ chainbench list clients
 ```
 If you don't specify the `--clients` option, the tool will default to Ethereum JSON-RPC Specification (eth).
 
+For EVM endpoints, discovery also checks whether the node is an archive node by requesting an account balance
+500,000 blocks below the chain head. That is past the default pruning window of every client we know of (the largest is
+Erigon 3 full mode, 262,144 blocks), so archive nodes return the balance and full nodes return an error such as
+`missing trie node` or, for Besu, a `null` balance. When that state is served, block 1 is checked too, because some chains
+serve their early history from a separate legacy node (OP Mainnet before Bedrock, Arbitrum One before Nitro).
+On chains shorter than 500,000 blocks only block 1 is checked.
+
+The result is reported as undetermined, with the reason, when the answers can't tell the two apart:
+- the request failed or the error isn't a known pruned-state error, e.g. a rate limit, an HTTP error or a timeout;
+- the chain has no blocks after genesis yet;
+- the node is still indexing its state history (geth path scheme archive nodes after a restart);
+- the chain is shorter than 500,000 blocks and block 1 is served, so a full node may still hold all historical state;
+- state 500,000 blocks back is served but block 1 is refused: either an archive node whose early history is served by a
+  separate legacy node, or a full node configured with a very long pruning window.
+
+A node that serves state 500,000 blocks back but answers block 1 with op-geth's "no historical RPC is available" error is reported
+as an archive node, with a note that pre-Bedrock state needs a legacy node.
+
+When the endpoint answers HTTP 429, discovery slows down: every request waits out the `Retry-After` delay (or a
+growing delay with jitter) and fewer requests run at once. A method is reported as failed only after 120 seconds of
+retrying, or once the endpoint has answered nothing but 429 for 60 seconds. If no method could be checked at all, for
+example because the endpoint refuses connections, `discover` exits with status 1.
+
+To also save the results to a file, use `--output` with a `.json` or `.csv` file name:
+```shell
+chainbench discover https://node-url --clients geth --output results.json
+```
+Only the endpoint's scheme, host and port are written to the file or printed, so access keys in the URL path, query or
+user info are not saved or shown. A key that is part of the host name itself still is. The file is written once discovery
+finishes; an interrupted run leaves any existing file unchanged.
+
 ### Solana Yellowstone gRPC benchmarks
 
 `chainbench grpc` benchmarks Solana Yellowstone (Geyser) gRPC endpoints. It delegates
