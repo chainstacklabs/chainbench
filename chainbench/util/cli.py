@@ -72,8 +72,14 @@ def get_timescale_args(
     pg_port: int | None,
     pg_username: str | None,
     pg_password: str | None,
-) -> str:
-    return f" --timescale --pghost={pg_host} --pgport={pg_port}" f" --pgpassword={pg_password} --pguser={pg_username}"
+) -> list[str]:
+    return [
+        "--timescale",
+        f"--pghost={pg_host}",
+        f"--pgport={pg_port}",
+        f"--pgpassword={pg_password}",
+        f"--pguser={pg_username}",
+    ]
 
 
 def get_url_domain(target_url: str) -> str:
@@ -148,76 +154,103 @@ class LocustOptions:
     start_block: int | None = None
     end_block: int | None = None
     seed: int | None = None
+    test_data_file: Path | None = None
+    save_test_data: Path | None = None
 
-    def get_master_command(self) -> str:
+    # The commands are argument lists passed to subprocess.Popen as they are, so paths with spaces, quotes or
+    # backslashes reach Locust unchanged on every platform
+
+    def get_profile_args(self) -> list[str]:
+        profile_args = f"{self.profile_path},{self.shape_path}" if self.shape_path else str(self.profile_path)
+        return ["-f", profile_args]
+
+    def get_master_command(self) -> list[str]:
         """Generate master command."""
-        profile_args = f"{self.profile_path},{self.shape_path}" if self.shape_path else self.profile_path
-        command = (
-            f"locust -f {profile_args} --master "
-            f"--master-bind-host {self.host} --master-bind-port {self.port} "
-            f"--web-host {self.host} "
-            f"-u {self.users} -r {self.spawn_rate} --run-time {self.test_time} "
-            f"--html {self.results_path}/report.html --csv {self.results_path}/report.csv "
-            f"--logfile {self.results_path}/report.log "
-            f"--loglevel {self.log_level} --expect-workers {self.workers} "
-            f"--size {self.size}"
-        )
+        command = [
+            "locust",
+            *self.get_profile_args(),
+            "--master",
+            "--master-bind-host", self.host,
+            "--master-bind-port", str(self.port),
+            "--web-host", self.host,
+            "-u", str(self.users),
+            "-r", str(self.spawn_rate),
+            "--run-time", self.test_time,
+            "--html", str(self.results_path / "report.html"),
+            "--csv", str(self.results_path / "report.csv"),
+            "--logfile", str(self.results_path / "report.log"),
+            "--loglevel", self.log_level,
+            "--expect-workers", str(self.workers),
+            "--size", str(self.size),
+        ]  # fmt: skip
 
         if self.enable_class_picker:
-            command += " --class-picker"
+            command.append("--class-picker")
 
-        return self.get_extra_options(command)
+        # Only the master fetches or loads test data; workers receive it from the master
+        if self.test_data_file is not None:
+            command += ["--test-data-file", str(self.test_data_file)]
+        if self.save_test_data is not None:
+            command += ["--save-test-data", str(self.save_test_data)]
 
-    def get_worker_command(self, worker_id: int = 0) -> str:
+        return command + self.get_extra_options()
+
+    def get_worker_command(self, worker_id: int = 0) -> list[str]:
         """Generate worker command."""
-        profile_args = f"{self.profile_path},{self.shape_path}" if self.shape_path else self.profile_path
-        command = (
-            f"locust -f {profile_args} --worker --master-host {self.host} --master-port {self.port} "
-            f"--logfile {self.results_path}/worker_{worker_id}.log --loglevel {self.log_level} --stop-timeout 30"
-        )
-        return self.get_extra_options(command)
+        command = [
+            "locust",
+            *self.get_profile_args(),
+            "--worker",
+            "--master-host", self.host,
+            "--master-port", str(self.port),
+            "--logfile", str(self.results_path / f"worker_{worker_id}.log"),
+            "--loglevel", self.log_level,
+            "--stop-timeout", "30",
+        ]  # fmt: skip
+        return command + self.get_extra_options()
 
-    def get_extra_options(self, command: str):
+    def get_extra_options(self) -> list[str]:
+        command: list[str] = []
         if self.timescale:
             command += get_timescale_args(self.pg_host, self.pg_port, self.pg_username, self.pg_password)
             if self.override_plan_name is not None:
-                command += f" --override-plan-name {self.override_plan_name}"
+                command += ["--override-plan-name", self.override_plan_name]
             from importlib import metadata
 
-            command += f" --test-version chainbench-{metadata.version('chainbench')}"
-            command += f' --description "{get_url_domain(self.target)} [{get_target_client_version(self.target)}]"'
+            command += ["--test-version", f"chainbench-{metadata.version('chainbench')}"]
+            command += ["--description", f"{get_url_domain(self.target)} [{get_target_client_version(self.target)}]"]
 
         if self.target is not None:
-            command += f" --host {self.target}"
+            command += ["--host", self.target]
 
         if self.headless:
-            command += " --headless"
+            command.append("--headless")
 
         if len(self.exclude_tags) > 0:
-            command += f" --exclude-tags {' '.join(self.exclude_tags)}"
+            command += ["--exclude-tags", *self.exclude_tags]
 
         if len(self.custom_tags) > 0:
-            command += f" --tags {' '.join(self.custom_tags)}"
+            command += ["--tags", *self.custom_tags]
 
         if self.use_latest_blocks:
-            command += " --use-latest-blocks True"
+            command += ["--use-latest-blocks", "True"]
         else:
             if self.start_block is not None:
-                command += f" --start-block {self.start_block}"
+                command += ["--start-block", str(self.start_block)]
             if self.end_block is not None:
-                command += f" --end-block {self.end_block}"
+                command += ["--end-block", str(self.end_block)]
 
         if self.method is not None:
-            command += f" --method {self.method}"
+            command += ["--method", self.method]
 
         if self.batch_size is not None:
-            command += f" --batch-size {self.batch_size}"
+            command += ["--batch-size", str(self.batch_size)]
 
         if self.ref_url is not None:
-            command += f" --ref-url {self.ref_url}"
+            command += ["--ref-url", self.ref_url]
 
         if self.seed is not None:
-            command += f" --seed {self.seed}"
+            command += ["--seed", str(self.seed)]
         return command
 
 

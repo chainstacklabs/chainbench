@@ -1,5 +1,4 @@
 import os
-import shlex
 import stat
 import subprocess
 import sys
@@ -24,6 +23,7 @@ from chainbench.util.cli import (
     get_profile_path,
     get_profiles,
 )
+from chainbench.util.event import TEST_DATA_EXIT_CODE
 from chainbench.util.monitor import monitors
 from chainbench.util.notify import NoopNotifier, Notifier
 from chainbench.util.rng import DEFAULT_SEED
@@ -232,6 +232,18 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     help="Seed for randomly selecting test data and request parameters. Runs with the same seed, user count and "
     "worker count pick the same test data and send the same parameters; use a different seed to vary them.",
 )
+@click.option(
+    "--test-data-file",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, file_okay=True, path_type=Path),
+    help="Load test data from a file saved with --save-test-data instead of fetching it from the node.",
+)
+@click.option(
+    "--save-test-data",
+    default=None,
+    type=click.Path(dir_okay=False, file_okay=True, writable=True, path_type=Path),
+    help="Save the test data used by this run to a file, to reuse in later runs with --test-data-file.",
+)
 @click.pass_context
 def start(
     ctx: Context,
@@ -269,6 +281,8 @@ def start(
     start_block: int | None = None,
     end_block: int | None = None,
     seed: int = DEFAULT_SEED,
+    test_data_file: Path | None = None,
+    save_test_data: Path | None = None,
 ) -> None:
     if start_block is not None or end_block is not None:
         if start_block is None or end_block is None:
@@ -276,6 +290,48 @@ def start(
         else:
             if end_block < start_block:
                 raise ValueError("end-block must be greater than start-block.")
+
+    if test_data_file is not None:
+        if use_latest_blocks:
+            raise click.BadParameter(
+                "--use-latest-blocks keeps test data at the chain head, so it cannot be used with a saved file.",
+                param_hint="--test-data-file",
+            )
+        # A quick look at the start of the file for a fast error; the master reads and checks the whole file
+        try:
+            with test_data_file.open("rb") as f:
+                head = f.read(64).lstrip()
+        except OSError as e:
+            raise click.BadParameter(f"Cannot read {test_data_file}: {e}", param_hint="--test-data-file")
+        if not head.startswith(b"{"):
+            raise click.BadParameter(
+                f"{test_data_file} is not a test data file saved with --save-test-data", param_hint="--test-data-file"
+            )
+        ignored = [
+            name
+            for name, value in (
+                ("--size", size),
+                ("--start-block", start_block),
+                ("--end-block", end_block),
+                ("--ref-url", ref_url),
+            )
+            if value is not None
+        ]
+        if ignored:
+            click.echo(f"WARNING: {', '.join(ignored)} ignored when --test-data-file is used.")
+
+    if save_test_data is not None:
+        # Check now rather than after fetching all the test data. Missing directories are created when saving, so
+        # check the closest one that exists.
+        save_dir = save_test_data.resolve().parent
+        while not save_dir.exists() and save_dir != save_dir.parent:
+            save_dir = save_dir.parent
+        if not save_dir.is_dir():
+            raise click.BadParameter(f"{save_dir} is not a directory", param_hint="--save-test-data")
+        if not os.access(save_dir, os.W_OK | os.X_OK):
+            raise click.BadParameter(f"{save_test_data} is not writable", param_hint="--save-test-data")
+        if save_test_data.exists():
+            click.echo(f"WARNING: {save_test_data} exists and will be overwritten.")
 
     if notify:
         click.echo(f"Notify when test is finished using topic: {notify}")
@@ -418,25 +474,23 @@ def start(
         start_block=start_block,
         end_block=end_block,
         seed=seed,
+        test_data_file=test_data_file.resolve() if test_data_file else None,
+        save_test_data=save_test_data.resolve() if save_test_data else None,
     )
     # Start the Locust master
-    master_command = locust_options.get_master_command()
+    master_args = locust_options.get_master_command()
 
     if headless:
         click.echo("Starting master in headless mode")
     else:
         click.echo("Starting master")
 
-    is_posix = os.name == "posix"
-
-    master_args = shlex.split(master_command, posix=is_posix)
     master_process = subprocess.Popen(master_args)
     ctx.obj.master = master_process
 
     # Start the Locust workers
     for worker_id in range(workers):
-        worker_command = locust_options.get_worker_command(worker_id=worker_id)
-        worker_args = shlex.split(worker_command, posix=is_posix)
+        worker_args = locust_options.get_worker_command(worker_id=worker_id)
         worker_process = subprocess.Popen(worker_args)
         ctx.obj.workers.append(worker_process)
         click.echo(f"Starting worker {worker_id + 1}")
@@ -462,6 +516,19 @@ def start(
 
     for process in ctx.obj.workers:
         process.wait()
+
+    # When the master cannot prepare the test data it stops the workers and exits; report that as a failure
+    # Workers exit once the master quits, so it is about to exit; give it time to write its reports
+    try:
+        master_exit_code = ctx.obj.master.wait(timeout=120)
+    except subprocess.TimeoutExpired:
+        master_exit_code = None
+    if master_exit_code == TEST_DATA_EXIT_CODE:
+        for p in ctx.obj.monitors:
+            p.terminate()
+        ctx.obj.notifier.notify(title="Test failed", message=f"Test data could not be prepared for {profile}")
+        click.echo("Test data could not be prepared, see the output above.", err=True)
+        sys.exit(TEST_DATA_EXIT_CODE)
 
     for process in ctx.obj.monitors:
         process.join()
