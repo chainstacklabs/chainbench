@@ -10,6 +10,7 @@ from orjson import JSONDecodeError
 from websocket import WebSocket, WebSocketConnectionClosedException, create_connection
 
 from chainbench.util.jsonrpc import RpcCall
+from chainbench.util.rng import UserRandom
 
 
 class WSSubscription:
@@ -55,6 +56,7 @@ class WssJrpcUser(User):
         self._ws_greenlet: Greenlet | None = None
         self._requests: dict[int, WSRequest] = {}
         self._running: bool = False
+        self.rng = UserRandom.for_new_user(self)
 
     def get_subscription(self, subscription_id: str | int):
         return self.subscriptions[self.subscription_ids_to_index[subscription_id]]

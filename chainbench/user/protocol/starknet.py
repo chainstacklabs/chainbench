@@ -1,9 +1,9 @@
 import typing as t
+from random import Random
 
 from chainbench.test_data import StarkNetTestData
 from chainbench.test_data.blockchain import Account, TxHash
 from chainbench.user.jsonrpc import JrpcHttpUser
-from chainbench.util.rng import RNG
 
 
 class StarkNetUser(JrpcHttpUser):
@@ -11,20 +11,20 @@ class StarkNetUser(JrpcHttpUser):
     test_data = StarkNetTestData()
 
     @staticmethod
-    def _call_params_factory(rng: RNG) -> dict[str, t.Any]:
+    def _call_params_factory(rng: Random) -> dict[str, t.Any]:
         return {
             "request": {
                 "contract_address": "0x10884171baf1914edc28d7afb619b40a4051cfae78a094a55d230f19e944a28",
                 "entry_point_selector": "0x279193ae67f7ef3a6be330f5bd004266a0ec3fd5a6f7d2fe71a2096b3101578",
-                "calldata": [hex(rng.random.randint(1, 8))],
+                "calldata": [hex(rng.randint(1, 8))],
             },
             "block_id": "latest",
         }
 
     @staticmethod
-    def _simulate_transaction_params_factory(rng: RNG) -> list[dict | list[dict] | list[str]]:
+    def _simulate_transaction_params_factory(rng: Random) -> list[dict | list[dict] | list[str]]:
         return [
-            {"block_number": rng.random.randint(124000, 124400)},
+            {"block_number": rng.randint(124000, 124400)},
             [
                 {
                     "type": "INVOKE",
@@ -53,7 +53,7 @@ class StarkNetUser(JrpcHttpUser):
         ]
 
     @staticmethod
-    def _estimate_fee_params_factory(rng: RNG) -> dict[str, t.Any]:
+    def _estimate_fee_params_factory(rng: Random) -> dict[str, t.Any]:
         return {
             "request": [
                 {
@@ -79,14 +79,14 @@ class StarkNetUser(JrpcHttpUser):
                     ],
                 }
             ],
-            "block_id": {"block_number": rng.random.randint(368000, 368900)},
+            "block_id": {"block_number": rng.randint(368000, 368900)},
         }
 
-    def _get_class_params_factory(self, rng: RNG) -> list[Account | str]:
+    def _get_class_params_factory(self, rng: Random) -> list[Account | str]:
         return ["latest", self.test_data.get_random_account(rng)]
 
-    def _get_tx_hash_params_factory(self, rng: RNG) -> list[TxHash]:
+    def _get_tx_hash_params_factory(self, rng: Random) -> list[TxHash]:
         return [self.test_data.get_random_tx_hash(rng)]
 
-    def _get_contract_address(self, rng: RNG) -> Account:
+    def _get_contract_address(self, rng: Random) -> Account:
         return self.test_data.get_random_account(rng)

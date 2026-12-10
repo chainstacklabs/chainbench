@@ -16,7 +16,6 @@ pie title Methods Distribution
 from locust import constant_pacing, task
 
 from chainbench.user import StarkNetUser
-from chainbench.util.rng import get_rng
 
 
 class StarkNetWalletProfile(StarkNetUser):
@@ -24,7 +23,7 @@ class StarkNetWalletProfile(StarkNetUser):
 
     @task(435)
     def call_task(self):
-        self.make_rpc_call(name="call", method="starknet_call", params=self._call_params_factory(get_rng())),
+        self.make_rpc_call(name="call", method="starknet_call", params=self._call_params_factory(self.rng)),
 
     @task(200)
     def chain_id_task(self):
@@ -38,7 +37,7 @@ class StarkNetWalletProfile(StarkNetUser):
         self.make_rpc_call(
             name="get_class_hash_at",
             method="starknet_getClassHashAt",
-            params=self._get_class_params_factory(get_rng()),
+            params=self._get_class_params_factory(self.rng),
         ),
 
     @task(21)
@@ -46,7 +45,7 @@ class StarkNetWalletProfile(StarkNetUser):
         self.make_rpc_call(
             name="get_transaction_receipt",
             method="starknet_getTransactionReceipt",
-            params=self._get_tx_hash_params_factory(get_rng()),
+            params=self._get_tx_hash_params_factory(self.rng),
         ),
 
     @task(3)
@@ -54,7 +53,7 @@ class StarkNetWalletProfile(StarkNetUser):
         self.make_rpc_call(
             name="get_class_at",
             method="starknet_getClassAt",
-            params=self._get_class_params_factory(get_rng()),
+            params=self._get_class_params_factory(self.rng),
         ),
 
     @task(3)
@@ -62,7 +61,7 @@ class StarkNetWalletProfile(StarkNetUser):
         self.make_rpc_call(
             name="get_nonce",
             method="starknet_getNonce",
-            params=["latest", self._get_contract_address(get_rng())],
+            params=["latest", self._get_contract_address(self.rng)],
         ),
 
     @task(2)
@@ -70,7 +69,7 @@ class StarkNetWalletProfile(StarkNetUser):
         self.make_rpc_call(
             name="simulate_transaction",
             method="starknet_simulateTransaction",
-            params=self._simulate_transaction_params_factory(get_rng()),
+            params=self._simulate_transaction_params_factory(self.rng),
             path="/rpc/v0.3",
         ),
 
@@ -79,5 +78,5 @@ class StarkNetWalletProfile(StarkNetUser):
         self.make_rpc_call(
             name="estimate_fee",
             method="starknet_estimateFee",
-            params=self._estimate_fee_params_factory(get_rng()),
+            params=self._estimate_fee_params_factory(self.rng),
         ),

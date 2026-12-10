@@ -147,6 +147,7 @@ class LocustOptions:
     ref_url: str | None = None
     start_block: int | None = None
     end_block: int | None = None
+    seed: int | None = None
 
     def get_master_command(self) -> str:
         """Generate master command."""
@@ -214,6 +215,9 @@ class LocustOptions:
 
         if self.ref_url is not None:
             command += f" --ref-url {self.ref_url}"
+
+        if self.seed is not None:
+            command += f" --seed {self.seed}"
         return command
 
 
