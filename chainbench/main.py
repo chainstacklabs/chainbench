@@ -492,18 +492,53 @@ def validate_clients(ctx: Context, param: Parameter, value: str) -> list[str]:
     help="List of methods used to test the endpoint will "
     "be based on the clients specified here, default to eth. e.g. --clients eth,bsc.\n",
 )
-def discover(endpoint: str | None, clients: list[str]) -> None:
+@click.option(
+    "-o",
+    "--output",
+    default=None,
+    type=click.Path(dir_okay=False, file_okay=True, writable=True, path_type=Path),
+    help="Also write the results to this file. The format follows the extension: .json or .csv.",
+)
+def discover(endpoint: str | None, clients: list[str], output: Path | None) -> None:
     if not endpoint:
         click.echo("Target endpoint is required.")
         sys.exit(1)
 
-    from chainbench.tools.discovery.rpc import RpcDiscovery
+    if output is not None:
+        if output.suffix.lower() not in (".json", ".csv"):
+            raise click.BadParameter("Output file must end in .json or .csv", param_hint="--output")
+        # fail before sending any requests if the file cannot be written
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with output.open("a"):
+                pass
+        except OSError as e:
+            raise click.BadParameter(f"Cannot write to {output}: {e}", param_hint="--output")
+
+    from chainbench.tools.discovery.rpc import (
+        ArchiveCheckResult,
+        DiscoveryResult,
+        RpcDiscovery,
+        write_discovery_results,
+    )
 
     rpc_discovery = RpcDiscovery(endpoint, clients)
     click.echo(f"Please wait, discovering methods available on {endpoint}...")
 
+    archive: ArchiveCheckResult | None = None
+    if "eth_getBalance" in rpc_discovery.methods:
+        archive = rpc_discovery.check_archive()
+        click.echo(archive.to_string())
+    click.echo("----- Methods -----")
+
+    results: list[DiscoveryResult] = []
+
     def get_discovery_result(method: str) -> None:
-        result = rpc_discovery.discover_method(method)
+        try:
+            result = rpc_discovery.discover_method(method)
+        except Exception as e:  # e.g. still rate limited after retrying: report it rather than drop the method
+            result = DiscoveryResult(method, None, f"Request failed: {type(e).__name__} {e}".rstrip())
+        results.append(result)
         click.echo(result.to_string())
 
     pool = gevent.pool.Pool(20)
@@ -512,6 +547,10 @@ def discover(endpoint: str | None, clients: list[str]) -> None:
 
     pool.join()
     rpc_discovery.http.close()
+
+    if output is not None:
+        write_discovery_results(output, endpoint, archive, results)
+        click.echo(f"Results saved to {output}")
 
 
 @cli.group(name="list", help="Lists values of the given type.")
