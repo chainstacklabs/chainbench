@@ -133,6 +133,30 @@ This will run a load test with a general BSC profile.
 
 You may also run `chainbench start --help` for the full list of parameters and flags.
 
+### Config File
+Instead of passing every option on the command line, you can put them in a TOML file and pass it with `--config` (or `-c`):
+```toml
+[start]
+profile = "evm.light"
+target = "https://node-url"
+users = 50
+workers = 2
+test-time = "10m"
+headless = true
+autoquit = true
+exclude-tags = ["custom-tag"]
+```
+```shell
+chainbench start --config chainbench.toml
+chainbench start --config chainbench.toml --users 100   # command line options override the file
+```
+Each table is named after a command (`[start]`, `[discover]`), and keys are the command's long option names. Relative paths
+are resolved against the config file's directory. See [chainbench.example.toml](chainbench.example.toml) for an example.
+
+- Anything given on the command line wins over the file. That includes choosing what to run: `chainbench start -c chainbench.toml --profile evm.heavy` runs `evm.heavy` even if the file sets `method` or `profile-path`.
+- To turn off a flag the file turns on, use its `--no-` form, e.g. `--no-headless` or `--no-use-latest-blocks`.
+- Options that take a comma-separated list are written as one string, e.g. `clients = "geth,erigon"`. Options you can repeat on the command line, like `exclude-tags`, take a TOML list.
+
 ### Profiles
 Default profiles are located in the [`profile`](chainbench/profile) directory. For a tutorial on how to create custom profiles, please refer to [this document](docs/PROFILE.md).
 

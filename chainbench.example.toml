@@ -1,0 +1,21 @@
+# Example chainbench config file. Use it with: chainbench start --config chainbench.example.toml
+# Each table is named after a command. Keys are the command's long option names (see `chainbench start --help`).
+# Options given on the command line take precedence over values in this file; flags set here can be
+# turned off with their --no- form, e.g. --no-headless.
+# Relative paths are resolved against this file's directory.
+
+[start]
+profile = "evm.light"
+target = "https://node-url"
+users = 50
+spawn-rate = 10
+workers = 2
+test-time = "10m"
+size = "S"
+headless = true
+autoquit = true
+# exclude-tags = ["custom-tag"]
+# results-dir = "results"
+
+[discover]
+clients = "geth,erigon"  # a comma-separated string, not a TOML list

@@ -22,6 +22,11 @@ from chainbench.util.cli import (
     get_profile_path,
     get_profiles,
 )
+from chainbench.util.config import (
+    config_option,
+    conflict_from_same_source,
+    drop_config_values_overridden_by_cli,
+)
 from chainbench.util.monitor import monitors
 from chainbench.util.notify import NoopNotifier, Notifier
 
@@ -55,7 +60,7 @@ def validate_method(ctx: Context, param: Parameter, value: str) -> str:
             raise click.BadParameter(
                 f"Method {value} is not supported. " f"Use 'chainbench list methods' to list all available methods."
             )
-        if "profile" in ctx.params:
+        if conflict_from_same_source(ctx, "method", "profile"):
             click.echo("WARNING: Profile and Profile Directory options are ignored when method argument is used.")
     return value
 
@@ -72,7 +77,7 @@ def profile_exists(profile: str, profile_dir: Path) -> None:
 def validate_profile_dir(ctx: Context, param: Parameter, value: Path) -> Path | None:
     if value is not None:
         profile_dir = Path(value)
-        if "profile" in ctx.params:
+        if ctx.params.get("profile") is not None:
             profile_exists(ctx.params["profile"], profile_dir)
         return profile_dir
     else:
@@ -81,18 +86,22 @@ def validate_profile_dir(ctx: Context, param: Parameter, value: Path) -> Path | 
 
 def validate_profile(ctx: Context, param: Parameter, value: str) -> str:
     if value is not None:
-        if "profile_dir" in ctx.params:
+        if ctx.params.get("profile_dir") is not None:
             profile_exists(value, ctx.params["profile_dir"])
-        if "method" in ctx.params:
+        if conflict_from_same_source(ctx, "profile", "method"):
             click.echo("WARNING: Profile and Profile Directory options are ignored when method argument is used.")
+        if conflict_from_same_source(ctx, "profile", "profile_path"):
+            click.echo("WARNING: Profile and Profile Directory options are ignored when --profile-path flag is used.")
     return value
 
 
 def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     if value is not None:
-        if "profile_dir" or "profile" in ctx.params:
+        if conflict_from_same_source(ctx, "profile_path", "profile_dir") or conflict_from_same_source(
+            ctx, "profile_path", "profile"
+        ):
             click.echo("WARNING: Profile and Profile Directory options are ignored when --profile-path flag is used.")
-        if "method" in ctx.params:
+        if conflict_from_same_source(ctx, "profile_path", "method"):
             click.echo("WARNING: Profile and Profile Directory options are ignored when method argument is used.")
         """Validate profile path."""
         abs_profile_path = Path(value).resolve()
@@ -109,6 +118,7 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     "./results/{profile_or_method_name}/{YYYY-mm-dd_HH-MM-SS} directory.",
 )
 @click.argument("method", default=None, callback=validate_method, required=False)
+@config_option
 @click.option(
     "-d",
     "--profile-dir",
@@ -165,8 +175,8 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     type=click.Path(dir_okay=True, file_okay=False, writable=True, path_type=Path),
     show_default=True,
 )
-@click.option("--headless", is_flag=True, help="Run in headless mode")
-@click.option("--autoquit", is_flag=True, help="Auto quit after test")
+@click.option("--headless/--no-headless", is_flag=True, help="Run in headless mode")
+@click.option("--autoquit/--no-autoquit", is_flag=True, help="Auto quit after test")
 @click.option("--target", default=None, help="Endpoint to test")
 @click.option("--run-id", default=None, help="ID of the test")
 @click.option("--notify", default=None, help="Notify when test is finished")
@@ -180,7 +190,7 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     multiple=True,
 )
 @click.option(
-    "--batch",
+    "--batch/--no-batch",
     is_flag=True,
     help="Run tests in batch mode. This will make requests in batches for json-rpc methods. The number of requests in "
     "a batch can be specified using the `--batch-size` flag",
@@ -191,7 +201,7 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     help="The number of requests in " "a batch for json-rpc methods. This flag is only used when `--batch` flag is set",
 )
 @click.option(
-    "--debug-trace-methods",
+    "--debug-trace-methods/--no-debug-trace-methods",
     is_flag=True,
     help="Enable tasks tagged with debug or trace to be executed",
 )
@@ -202,7 +212,7 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     help="Exclude tasks tagged with custom tags from the test. " "You may specify this option multiple times",
     multiple=True,
 )
-@click.option("--timescale", is_flag=True, help="Export data to PG with timescale extension")
+@click.option("--timescale/--no-timescale", is_flag=True, help="Export data to PG with timescale extension")
 @click.option("--pg-host", default=None, help="Hostname of PG instance with timescale extension")
 @click.option(
     "--pg-port",
@@ -212,7 +222,7 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
 )
 @click.option("--pg-username", default="postgres", help="PG username", show_default=True)
 @click.option("--pg-password", default=None, help="PG password")
-@click.option("--use-latest-blocks", is_flag=True, help="Uses latest blocks for test data")
+@click.option("--use-latest-blocks/--no-use-latest-blocks", is_flag=True, help="Uses latest blocks for test data")
 @click.option("--size", default=None, help="Set the size of the test data. e.g. --size S")
 @click.option(
     "--ref-url",
@@ -258,12 +268,18 @@ def start(
     start_block: int | None = None,
     end_block: int | None = None,
 ) -> None:
+    # method, --profile-path and --profile are alternatives; one typed on the command line beats the config file
+    selectors = drop_config_values_overridden_by_cli(ctx, ["method", "profile_path", "profile"])
+    method, profile_path, profile = selectors["method"], selectors["profile_path"], selectors["profile"]
+
     if start_block is not None or end_block is not None:
         if start_block is None or end_block is None:
             raise ValueError("Both start-block and end-block are required for specifying custom block range.")
         else:
             if end_block < start_block:
                 raise ValueError("end-block must be greater than start-block.")
+        if use_latest_blocks:
+            click.echo("WARNING: --start-block and --end-block are ignored when --use-latest-blocks is set.")
 
     if notify:
         click.echo(f"Notify when test is finished using topic: {notify}")
@@ -485,6 +501,7 @@ def validate_clients(ctx: Context, param: Parameter, value: str) -> list[str]:
     "chainbench discover https://eth-rpc-endpoint --clients geth,erigon",
 )
 @click.argument("endpoint", default=None)
+@config_option
 @click.option(
     "--clients",
     callback=validate_clients,
