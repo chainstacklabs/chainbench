@@ -2,6 +2,7 @@ import logging
 import typing as t
 from argparse import Namespace
 from dataclasses import dataclass
+from random import Random
 
 import orjson as json
 from gevent.lock import Semaphore as GeventSemaphore
@@ -9,7 +10,7 @@ from orjson.orjson import OPT_SORT_KEYS
 from tenacity import retry, stop_after_attempt
 
 from chainbench.util.http import HttpClient
-from chainbench.util.rng import RNG, get_rng
+from chainbench.util.rng import default_rng, derive_seed, get_run_seed
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +56,8 @@ class BlockRange:
     start: BlockNumber
     end: BlockNumber
 
-    def get_random_block_number(self, rng: RNG) -> BlockNumber:
-        return rng.random.randint(self.start, self.end)
+    def get_random_block_number(self, rng: Random) -> BlockNumber:
+        return rng.randint(self.start, self.end)
 
 
 @dataclass
@@ -119,6 +120,8 @@ class TestData(t.Generic[B]):
 
         self._data: BlockchainData | None = None
         self._client: HttpClient | None = None
+        # Used on the master to pick which blocks become test data; reseeded from the run seed in init_data
+        self.rng = Random()
 
         self._lock = GeventSemaphore()
         self._logger.debug("Locking")
@@ -166,9 +169,8 @@ class TestData(t.Generic[B]):
 
     @retry(reraise=True, stop=stop_after_attempt(5))
     def fetch_random_block(self, block_numbers: list[BlockNumber]) -> B:
-        rng = get_rng()
         while True:
-            block_number = self.data.block_range.get_random_block_number(rng)
+            block_number = self.data.block_range.get_random_block_number(self.rng)
             if block_number not in block_numbers:
                 break
         return self.fetch_block(block_number)
@@ -187,6 +189,7 @@ class TestData(t.Generic[B]):
 
     def init_data(self, parsed_options: Namespace) -> None:
         size: Size = Sizes.get_size(parsed_options.size) if parsed_options.size != "None" else self.DEFAULT_SIZE
+        self.rng.seed(derive_seed(get_run_seed(), "test_data", type(self).__name__))
         print(f"Test data size: {size.label}")
         self._logger.info(f"Test data size: {size.label}")
         self._data = BlockchainData(size)
@@ -199,17 +202,15 @@ class TestData(t.Generic[B]):
         self.data.block_range = BlockRange(**data["block_range"])
 
     @staticmethod
-    def get_random_bool(rng: RNG | None = None) -> bool:
-        if rng is None:
-            rng = get_rng()
-        return rng.random.choice([True, False])
+    def get_random_bool(rng: Random | None = None) -> bool:
+        rng = rng if rng is not None else default_rng()
+        return rng.choice([True, False])
 
-    def get_random_block(self, rng: RNG) -> B:
-        return rng.random.choice(self.data.blocks)
+    def get_random_block(self, rng: Random) -> B:
+        return rng.choice(self.data.blocks)
 
-    def get_random_block_number(self, rng: RNG | None = None) -> BlockNumber:
-        if rng is None:
-            rng = get_rng()
+    def get_random_block_number(self, rng: Random | None = None) -> BlockNumber:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).block_number
 
     @property

@@ -35,7 +35,7 @@ class StarkNetBlock(EvmBlock):
                 append_if_not_none(accounts, tx["sender_address"])
             except KeyError:
                 pass  # skip tx if it doesn't have sender_address
-        return cls(block_number, block_hash, txs, tx_hashes, list(accounts))
+        return cls(block_number, block_hash, txs, tx_hashes, sorted(accounts))
 
 
 class StarkNetTestData(EvmTestData):

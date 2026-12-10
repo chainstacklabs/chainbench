@@ -102,3 +102,23 @@ jobs:
       #----------------------------------------------
       - name: Run Light Smoke Test (package)
         run: chainbench start --help
+      #----------------------------------------------
+      #     create per-user random generators
+      #----------------------------------------------
+      - name: Run RNG Smoke Test
+        run: |
+          poetry run python - <<'EOF'
+          import copy, pickle
+          from chainbench.util.rng import UserRandom
+
+          class User:
+              environment = None
+
+          rng = UserRandom.for_new_user(User())
+          for make_clone in (copy.deepcopy, lambda r: pickle.loads(pickle.dumps(r))):
+              clone = make_clone(rng)
+              assert clone.initial_seed == rng.initial_seed and clone.name == rng.name
+              assert clone.random() == rng.random()
+          assert isinstance(rng.get_rng().seed, int)
+          print("UserRandom OK:", rng.name)
+          EOF
