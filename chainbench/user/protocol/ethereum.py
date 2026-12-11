@@ -6,7 +6,6 @@ from locust import tag, task
 from chainbench.test_data.ethereum import EthBeaconTestData
 from chainbench.user.http import HttpUser
 from chainbench.user.wss import WSSubscription
-from chainbench.util.rng import RNGManager
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +13,6 @@ logger = logging.getLogger(__name__)
 class EthBeaconBaseUser(HttpUser):
     abstract = True
     test_data = EthBeaconTestData()
-    rng = RNGManager()
 
     def eth_beacon_blocks_request(
         self,
@@ -124,7 +122,7 @@ class EthBeaconUser(EthBeaconBaseUser):
     def eth_v1_beacon_states_random_state_id_fork_task(self):
         self.get(
             name="eth_v1_beacon_states_random_state_id_fork",
-            path=f"/eth/v1/beacon/states/{self.test_data.get_random_block_number(self.rng.get_rng())}/fork",
+            path=f"/eth/v1/beacon/states/{self.test_data.get_random_block_number(self.rng)}/fork",
         )
 
     def eth_v1_beacon_genesis_task(self):
@@ -184,8 +182,7 @@ class EthBeaconUser(EthBeaconBaseUser):
     def eth_v1_beacon_states_random_state_id_validator_balances_task(self):
         self.get(
             name="eth_v1_beacon_states_random_state_id_validator_balances",
-            path=f"/eth/v1/beacon/states/{self.test_data.get_random_block_number(self.rng.get_rng())}"
-            f"/validator_balances",
+            path=f"/eth/v1/beacon/states/{self.test_data.get_random_block_number(self.rng)}" f"/validator_balances",
         )
 
     def eth_v2_beacon_blocks_head_task(self):
@@ -198,20 +195,20 @@ class EthBeaconUser(EthBeaconBaseUser):
         self.eth_beacon_blocks_request(
             name="eth_v2_beacon_blocks_random_block_id",
             version="v2",
-            block_id=self.test_data.get_random_block_number(self.rng.get_rng()),
+            block_id=self.test_data.get_random_block_number(self.rng),
         )
 
     def eth_v1_beacon_blocks_random_block_id_root_task(self):
         self.eth_beacon_blocks_request(
             name="eth_v1_beacon_blocks_random_block_id_root",
-            block_id=self.test_data.get_random_block_number(self.rng.get_rng()),
+            block_id=self.test_data.get_random_block_number(self.rng),
             path="root",
         )
 
     def eth_v1_beacon_blocks_random_block_id_attestations_task(self):
         self.eth_beacon_blocks_request(
             name="eth_v1_beacon_blocks_random_block_id_attestations",
-            block_id=self.test_data.get_random_block_number(self.rng.get_rng()),
+            block_id=self.test_data.get_random_block_number(self.rng),
             path="attestations",
         )
 
@@ -223,36 +220,36 @@ class EthBeaconUser(EthBeaconBaseUser):
     def eth_v1_beacon_states_validators_random_state_id_task(self):
         self.eth_v1_beacon_states_validators_request(
             name="eth_v1_beacon_states_validators_random_state_id",
-            state_id=self.test_data.get_random_block(self.rng.get_rng()).block_number,
+            state_id=self.test_data.get_random_block(self.rng).block_number,
         )
 
     def eth_v1_beacon_states_validators_random_status_task(self):
         self.eth_v1_beacon_states_validators_request(
             name="eth_v1_beacon_states_validators_random_status",
-            state_id=self.test_data.get_random_block(self.rng.get_rng()).block_number,
-            validator_status=self.test_data.get_random_validator_status(self.rng.get_rng()),
+            state_id=self.test_data.get_random_block(self.rng).block_number,
+            validator_status=self.test_data.get_random_validator_status(self.rng),
         )
 
     def eth_v1_beacon_states_validators_random_ids_task(self):
-        block = self.test_data.get_random_block(self.rng.get_rng())
-        validator_count = self.rng.get_rng().random.randint(50, 100)
+        block = self.test_data.get_random_block(self.rng)
+        validator_count = self.rng.randint(50, 100)
         self.eth_v1_beacon_states_validators_request(
             name="eth_v1_beacon_states_validators_random_ids",
             state_id=block.block_number,
-            validator_ids=block.get_random_validator_indexes(validator_count, self.rng.get_rng()),
+            validator_ids=block.get_random_validator_indexes(validator_count, self.rng),
         )
 
     def eth_v1_beacon_states_random_state_id_finality_checkpoints_task(self):
         self.get(
             name="eth_v1_beacon_random_states_finality_checkpoints",
             path=f"/eth/v1/beacon/states/"
-            f"{self.test_data.get_random_block(self.rng.get_rng()).block_number}/finality_checkpoints",
+            f"{self.test_data.get_random_block(self.rng).block_number}/finality_checkpoints",
         )
 
     def eth_v1_validator_duties_proposer_random_epoch_task(self):
         self.get(
             name="eth_v1_validator_duties_proposer_random_epoch",
-            path=f"/eth/v1/validator/duties/proposer/{self.test_data.get_random_epoch(self.rng.get_rng())}",
+            path=f"/eth/v1/validator/duties/proposer/{self.test_data.get_random_epoch(self.rng)}",
         )
 
     def eth_v1_beacon_states_head_committees_task(self):
@@ -261,19 +258,19 @@ class EthBeaconUser(EthBeaconBaseUser):
     def eth_v1_beacon_states_head_committees_random_epoch_task(self):
         self.eth_v1_beacon_states_committees_request(
             name="eth_v1_beacon_states_head_committees_random_epoch",
-            epoch=self.test_data.get_random_epoch(self.rng.get_rng()),
+            epoch=self.test_data.get_random_epoch(self.rng),
         )
 
     def eth_v1_beacon_states_random_state_id_committees_task(self):
         self.eth_v1_beacon_states_committees_request(
             name="eth_v1_beacon_states_random_state_id_committees",
-            state_id=self.test_data.get_random_block(self.rng.get_rng()).block_number,
+            state_id=self.test_data.get_random_block(self.rng).block_number,
         )
 
     def eth_v1_beacon_states_random_state_id_root_task(self):
         self.get(
             name="eth_v1_beacon_states_random_state_id_root",
-            path=f"/eth/v1/beacon/states/{self.test_data.get_random_block(self.rng.get_rng()).block_number}/root",
+            path=f"/eth/v1/beacon/states/{self.test_data.get_random_block(self.rng).block_number}/root",
         )
 
     def eth_v1_beacon_states_head_root_task(self):
@@ -290,19 +287,19 @@ class EthBeaconUser(EthBeaconBaseUser):
     def eth_v1_beacon_headers_random_block_id_task(self):
         self.eth_v1_beacon_headers_request(
             name="eth_v1_beacon_headers_random_block_id",
-            block_id=self.test_data.get_random_block_number(self.rng.get_rng()),
+            block_id=self.test_data.get_random_block_number(self.rng),
         )
 
     def eth_v1_beacon_headers_random_slot_task(self):
         self.eth_v1_beacon_headers_request(
             name="eth_v1_beacon_headers_random_slot",
-            slot=self.test_data.get_random_block_number(self.rng.get_rng()),
+            slot=self.test_data.get_random_block_number(self.rng),
         )
 
     def eth_v1_beacon_states_random_state_id_sync_committees_task(self):
         self.eth_v1_beacon_states_sync_committees_request(
             name="eth_v1_beacon_states_random_state_id_sync_committees",
-            state_id=self.test_data.get_random_block_number(self.rng.get_rng()),
+            state_id=self.test_data.get_random_block_number(self.rng),
         )
 
     def eth_v1_beacon_states_head_sync_committees_task(self):
@@ -311,7 +308,7 @@ class EthBeaconUser(EthBeaconBaseUser):
         )
 
     def eth_v1_beacon_states_random_state_id_sync_committees_random_epoch_task(self):
-        block = self.test_data.get_random_block(self.rng.get_rng())
+        block = self.test_data.get_random_block(self.rng)
         self.eth_v1_beacon_states_sync_committees_request(
             name="eth_v1_beacon_states_random_state_id_sync_committees_random_epoch",
             state_id=block.block_number,

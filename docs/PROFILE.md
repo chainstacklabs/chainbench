@@ -53,7 +53,6 @@ After that, blockchain data such as block numbers, block hashes, transactions, t
 
 ```python
 from chainbench.user import EvmUser
-from chainbench.util.rng import get_rng
 from locust import task, constant_pacing
 
 
@@ -71,9 +70,11 @@ class OasisProfile(EvmUser):
 
 `make_call` is a method from `EvmUser` that sends a request to the blockchain node and checks the response.
 `_block_by_number_params_factory` returns a random list of parameters for the `eth_getBlockByNumber` method. 
-`get_rng` is a helper function that returns a random number generator unique to the function that it is called in,
-with a fixed seed. This is done to ensure that the same random number generator is used for the same function call, and
-that the test data is consistent across all workers, as well as across multiple runs. This increases consistency of the data across runs, and makes them more comparable.
+Param factories that pick random test data take a random number generator. Pass `self.rng`: every user has its own,
+seeded from the run's `--seed` (42 by default), so users and workers send different parameters while runs with the same
+seed, user count and worker count send the same ones. This keeps runs comparable. Use `self.rng` like `random.Random`
+for your own random choices too, e.g. `self.rng.choice(...)`. The older `get_rng()` helper from `chainbench.util.rng`
+still works but is deprecated.
 See the [`chainbench/user/evm.py`](../chainbench/user/protocol/evm.py) file for all supported param factories.
 
 ### Step 4: Add `get_syncing` task
@@ -82,7 +83,6 @@ Adding task for a call with static parameters is as simple as:
 
 ```python
 from chainbench.user import EvmUser
-from chainbench.util.rng import get_rng
 from locust import task, constant_pacing
 
 
@@ -138,7 +138,6 @@ For `eth_getTransactionByHash` we can use the `_transaction_by_hash_params_facto
 
 ```python
 from chainbench.user import EvmUser
-from chainbench.util.rng import get_rng
 from locust import task, constant_pacing
 
 
@@ -158,7 +157,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_transaction_by_hash",
             method="eth_getTransactionByHash",
-            params=self._transaction_by_hash_params_factory(get_rng()),
+            params=self._transaction_by_hash_params_factory(self.rng),
         ),
 
     @task
@@ -175,7 +174,6 @@ class OasisProfile(EvmUser):
 
 ```python
 from chainbench.user import EvmUser
-from chainbench.util.rng import get_rng
 from locust import task, constant_pacing
 
 
@@ -195,7 +193,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_balance",
             method="eth_getBalance",
-            params=self._get_balance_params_factory(get_rng()),
+            params=self._get_balance_params_factory(self.rng),
         ),
 
     @task
@@ -203,7 +201,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_transaction_count",
             method="eth_getTransactionCount",
-            params=self._get_balance_params_factory(get_rng()),
+            params=self._get_balance_params_factory(self.rng),
         ),
 
     @task
@@ -211,7 +209,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_code",
             method="eth_getCode",
-            params=self._get_balance_params_factory(get_rng()),
+            params=self._get_balance_params_factory(self.rng),
         ),
 
     @task
@@ -219,7 +217,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_transaction_by_hash",
             method="eth_getTransactionByHash",
-            params=self._transaction_by_hash_params_factory(get_rng()),
+            params=self._transaction_by_hash_params_factory(self.rng),
         ),
 
     @task
@@ -236,7 +234,6 @@ Here's the final version of the profile:
 
 ```python
 from chainbench.user import EvmUser
-from chainbench.util.rng import get_rng
 from locust import task, constant_pacing
 
 
@@ -256,7 +253,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_balance",
             method="eth_getBalance",
-            params=self._get_balance_params_factory(get_rng()),
+            params=self._get_balance_params_factory(self.rng),
         ),
 
     @task
@@ -264,7 +261,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_transaction_count",
             method="eth_getTransactionCount",
-            params=self._get_balance_params_factory(get_rng()),
+            params=self._get_balance_params_factory(self.rng),
         ),
 
     @task
@@ -272,7 +269,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_code",
             method="eth_getCode",
-            params=self._get_balance_params_factory(get_rng()),
+            params=self._get_balance_params_factory(self.rng),
         ),
 
     @task
@@ -280,7 +277,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_transaction_by_hash",
             method="eth_getTransactionByHash",
-            params=self._transaction_by_hash_params_factory(get_rng()),
+            params=self._transaction_by_hash_params_factory(self.rng),
         ),
 
     @task
@@ -302,7 +299,7 @@ class OasisProfile(EvmUser):
         self.make_rpc_call(
             name="get_block_transaction_count_by_number",
             method="eth_getBlockTransactionCountByNumber",
-            params=self._random_block_number_params_factory(get_rng()),
+            params=self._random_block_number_params_factory(self.rng),
         ),
 ```
 

@@ -2,10 +2,11 @@ import logging
 import typing as t
 from argparse import Namespace
 from dataclasses import dataclass
+from random import Random
 
 import orjson as json
 
-from chainbench.util.rng import RNG, get_rng
+from chainbench.util.rng import default_rng
 
 from .blockchain import (
     Account,
@@ -73,8 +74,8 @@ class EvmNetwork:
     def get_contracts(self) -> list[Erc20Contract]:
         return [Erc20Contract(address) for address in self.contract_addresses]
 
-    def get_random_contract(self, rng: RNG) -> Erc20Contract:
-        return rng.random.choice(self.get_contracts())
+    def get_random_contract(self, rng: Random) -> Erc20Contract:
+        return rng.choice(self.get_contracts())
 
     DATA: t.Mapping[ChainId, NetworkData] = {
         1: {
@@ -439,16 +440,16 @@ class EvmBlock(Block):
             append_if_not_none(accounts, tx["from"])
             append_if_not_none(accounts, tx["to"])
             append_if_not_none(tx_hashes, tx["hash"])
-        return cls(block_number, block_hash, txs, tx_hashes, list(accounts))
+        return cls(block_number, block_hash, txs, tx_hashes, sorted(accounts))
 
-    def get_random_tx(self, rng: RNG) -> Tx:
-        return rng.random.choice(self.txs)
+    def get_random_tx(self, rng: Random) -> Tx:
+        return rng.choice(self.txs)
 
-    def get_random_tx_hash(self, rng: RNG) -> TxHash:
-        return rng.random.choice(self.tx_hashes)
+    def get_random_tx_hash(self, rng: Random) -> TxHash:
+        return rng.choice(self.tx_hashes)
 
-    def get_random_account(self, rng: RNG) -> Account:
-        return rng.random.choice(self.accounts)
+    def get_random_account(self, rng: Random) -> Account:
+        return rng.choice(self.accounts)
 
 
 class EvmTestData(TestData[EvmBlock]):
@@ -465,7 +466,7 @@ class EvmTestData(TestData[EvmBlock]):
             raise RuntimeError("Network is not set")
         return self._network
 
-    def get_random_erc20_contract(self, rng: RNG) -> Erc20Contract:
+    def get_random_erc20_contract(self, rng: Random) -> Erc20Contract:
         return self.network.get_random_contract(rng)
 
     def get_block_from_data(self, data: dict[str, t.Any] | str) -> EvmBlock:
@@ -525,32 +526,27 @@ class EvmTestData(TestData[EvmBlock]):
         logger.info("Using blocks from %s to %s as test data", self.start_block_number, self.end_block_number)
         return self.data.block_range
 
-    def get_random_block_hash(self, rng: RNG | None = None) -> BlockHash:
-        if rng is None:
-            rng = get_rng()
+    def get_random_block_hash(self, rng: Random | None = None) -> BlockHash:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).block_hash
 
-    def get_random_tx_hash(self, rng: RNG | None = None) -> TxHash:
-        if rng is None:
-            rng = get_rng()
+    def get_random_tx_hash(self, rng: Random | None = None) -> TxHash:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).get_random_tx_hash(rng)
 
-    def get_random_tx(self, rng: RNG | None = None) -> Tx:
-        if rng is None:
-            rng = get_rng()
+    def get_random_tx(self, rng: Random | None = None) -> Tx:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).get_random_tx(rng)
 
-    def get_random_block_range(self, n: int, rng: RNG | None = None) -> BlockRange:
-        if rng is None:
-            rng = get_rng()
+    def get_random_block_range(self, n: int, rng: Random | None = None) -> BlockRange:
+        rng = rng if rng is not None else default_rng()
         if n >= (self.end_block_number - self.start_block_number):
-            end = rng.random.randint(self.end_block_number - n, self.end_block_number)
+            end = rng.randint(self.end_block_number - n, self.end_block_number)
             return BlockRange(end - n, end)
         else:
-            start = rng.random.randint(self.start_block_number, self.end_block_number - n)
+            start = rng.randint(self.start_block_number, self.end_block_number - n)
             return BlockRange(start, start + n)
 
-    def get_random_account(self, rng: RNG | None = None) -> Account:
-        if rng is None:
-            rng = get_rng()
+    def get_random_account(self, rng: Random | None = None) -> Account:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).get_random_account(rng)

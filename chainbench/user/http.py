@@ -6,6 +6,7 @@ from locust.contrib.fasthttp import ResponseContextManager
 
 from chainbench.test_data import TestData
 from chainbench.util.jsonrpc import expand_to_list
+from chainbench.util.rng import UserRandom
 
 
 class HttpUser(FastHttpUser):
@@ -17,6 +18,11 @@ class HttpUser(FastHttpUser):
 
     connection_timeout = 120
     network_timeout = 360
+
+    def __init__(self, environment: t.Any):
+        super().__init__(environment)
+        # Each user gets its own generator so users and workers pick different parameters (see util/rng.py)
+        self.rng = UserRandom.for_new_user(self)
 
     def on_start(self) -> None:
         self.test_data.wait()

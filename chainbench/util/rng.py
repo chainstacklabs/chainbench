@@ -1,31 +1,231 @@
-from inspect import stack
+"""Random number generation for Chainbench.
+
+Every simulated user owns its own :class:`UserRandom` (``self.rng``). Its seed is derived from the run seed,
+the worker's position in the order Locust hands out users, the user class and the order in which users of
+that class were spawned on the worker. So:
+
+* different users and different workers pick different request parameters, and
+* runs with the same ``--seed``, user count and worker count send the same parameter sequences per user.
+
+Locust picks each user's next task with the process-wide ``random`` module, which interleaves users in
+timing-dependent order. :func:`install_task_picker` makes it use a generator owned by each user instead.
+
+The run seed comes from ``--seed`` and defaults to :data:`DEFAULT_SEED`, so runs are comparable unless a
+different seed is chosen.
+"""
+
+import hashlib
+import itertools
+import logging
+import sys
+import typing as t
+from collections import defaultdict
 from random import Random
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_SEED = 42
+
+_run_seed: int = DEFAULT_SEED
+# This worker's position in the order the Locust master dispatches users, sent by the master with the test data
+_worker_rank: int | None = None
+_user_counters: defaultdict[str, itertools.count] = defaultdict(itertools.count)
+
+
+def derive_seed(base: int, *parts: str | int) -> int:
+    """Derive a stable 64-bit seed from a base seed and any number of labels.
+
+    Uses a cryptographic hash rather than ``hash()`` so the result does not change between processes
+    or Python versions.
+    """
+    key = ":".join([str(base), *(str(part) for part in parts)])
+    return int.from_bytes(hashlib.blake2b(key.encode(), digest_size=8).digest(), "big")
+
+
+def set_run_seed(seed: int | None) -> int:
+    """Set the run seed for this process; None means :data:`DEFAULT_SEED`. Returns the seed in use."""
+    global _run_seed
+    _run_seed = seed if seed is not None else DEFAULT_SEED
+    return _run_seed
+
+
+def get_run_seed() -> int:
+    return _run_seed
+
+
+def set_worker_rank(rank: int | None) -> None:
+    global _worker_rank
+    _worker_rank = rank
+
+
+def get_worker_rank(environment: t.Any = None) -> int:
+    """This worker's dispatch rank, falling back to Locust's worker index (0 when running without workers)."""
+    if _worker_rank is not None:
+        return _worker_rank
+    runner = getattr(environment, "runner", None)
+    return getattr(runner, "worker_index", 0)
+
+
+def reset_for_new_test() -> None:
+    """Start user numbering again and reseed legacy generators, so a new test replays like the first one."""
+    _user_counters.clear()
+    rng_manager.reseed_all()
+
+
+class _RandomAttribute:
+    """Value of ``rng.random`` on a :class:`UserRandom`.
+
+    Calling it returns a float like :meth:`random.Random.random`. Attribute access goes to the generator,
+    so code written for the old ``RNG`` class (``rng.random.randint(...)``) keeps working.
+    """
+
+    __slots__ = ("_owner",)
+
+    def __init__(self, owner: Random) -> None:
+        self._owner = owner
+
+    def __call__(self) -> float:
+        return Random.random(self._owner)
+
+    def __getattr__(self, name: str) -> t.Any:
+        return getattr(self._owner, name)
+
+
+class UserRandom(Random):
+    """Per-user random number generator, available in users as ``self.rng``."""
+
+    def __init__(self, seed: int = 0, name: str = "user"):
+        super().__init__(seed)
+        self.initial_seed = seed
+        self.name = name
+        # Locust's task choice for this user (see install_task_picker), kept apart from the parameter stream
+        self.task_picker = Random(derive_seed(seed, "tasks"))
+        self._named: dict[str, RNG] = {}
+        # An instance attribute, so Random's own methods still call the float method through it
+        setattr(self, "random", _RandomAttribute(self))
+
+    @classmethod
+    def for_new_user(cls, user: t.Any) -> "UserRandom":
+        """Create the generator for the next user of this class spawned on this worker."""
+        class_name = type(user).__name__
+        rank = get_worker_rank(getattr(user, "environment", None))
+        index = next(_user_counters[class_name])
+        return cls(derive_seed(get_run_seed(), "user", rank, class_name, index), f"{class_name}-{rank}-{index}")
+
+    def get_rng(self, name: str | None = None, seed: int | None = None) -> "UserRandom | RNG":
+        """Deprecated: use ``self.rng`` directly, it is a :class:`random.Random`.
+
+        Without arguments returns this generator. With a name, returns a separate generator for that name, seeded
+        from this user's seed, or from ``seed`` if given.
+        """
+        _warn_deprecated("self.rng.get_rng()", "use self.rng")
+        if name is None and seed is None:
+            return self
+        key = f"{name}:{seed}"
+        if key not in self._named:
+            self._named[key] = RNG(name or "user", seed if seed is not None else derive_seed(self.initial_seed, key))
+        return self._named[key]
 
 
 class RNG:
+    """Deprecated: named generator returned by :func:`get_rng`, kept for custom profiles written for it.
+
+    ``rng.random`` is the :class:`random.Random`; other attributes fall through to it, so an ``RNG`` also
+    works where chainbench now expects a ``Random``.
+    """
+
     def __init__(self, name: str, seed: int):
-        self.seed = seed
         self.name = name
+        self.seed = seed
         self.random = Random(seed)
+
+    def __getattr__(self, item: str) -> t.Any:
+        if item == "random":
+            raise AttributeError(item)
+        return getattr(self.random, item)
+
+
+_warned: set[str] = set()
+
+
+def _warn_deprecated(old: str, new: str) -> None:
+    if old not in _warned:
+        _warned.add(old)
+        logger.warning(f"{old} is deprecated and will be removed in a future version, {new} instead")
 
 
 class RNGManager:
-    def __init__(self, seed: int = 42):
+    """Deprecated: generators for custom profiles that call :func:`get_rng`. Use the user's ``self.rng``."""
+
+    def __init__(self, seed: int | None = None) -> None:
+        # base seed instead of the run seed, as RNGManager(seed=...) allowed before
         self._seed = seed
         self._rngs: dict[str, RNG] = {}
+        self._explicit_seed: dict[str, bool] = {}
+
+    def _seed_for(self, name: str) -> int:
+        # mixing in the worker rank makes workers pick different values, which the old fixed seed did not
+        base = self._seed if self._seed is not None else get_run_seed()
+        return derive_seed(base, "legacy", get_worker_rank(), name)
 
     def get_rng(self, name: str | None = None, seed: int | None = None) -> RNG:
-        seed = seed if seed is not None else self._seed
-        if name is not None:
-            if name not in self._rngs.keys():
-                self._rngs[name] = RNG(name, seed)
-            return self._rngs[name]
-        else:
-            caller = stack()[1][3]
-            if caller not in self._rngs.keys():
-                self._rngs[caller] = RNG(caller, seed)
-            return self._rngs[caller]
+        """Return the generator for ``name``, by default named after the calling function."""
+        _warn_deprecated("chainbench.util.rng.get_rng()", "use the user's self.rng")
+        return self._get(name if name is not None else sys._getframe(1).f_code.co_name, seed)
+
+    def _get(self, name: str, seed: int | None = None) -> RNG:
+        if name not in self._rngs:
+            self._rngs[name] = RNG(name, seed if seed is not None else self._seed_for(name))
+            self._explicit_seed[name] = seed is not None
+        return self._rngs[name]
+
+    def reseed_all(self) -> None:
+        """Reseed generators created before the worker rank was known, e.g. at import time."""
+        for name, rng in self._rngs.items():
+            if not self._explicit_seed[name]:
+                rng.seed = self._seed_for(name)
+                rng.random.seed(rng.seed)
 
 
 rng_manager = RNGManager()
 get_rng = rng_manager.get_rng
+
+
+def default_rng() -> Random:
+    """Generator for test data getters called without ``rng`` by custom profiles written for the old API."""
+    _warn_deprecated("calling test data getters without rng", "pass the user's self.rng")
+    return rng_manager._get("test_data").random
+
+
+def install_task_picker() -> None:
+    """Make Locust pick each user's next task with that user's own generator.
+
+    Locust uses the process-wide ``random`` module, so the task sequence of a user depends on how its requests
+    interleave with other users'. Users without a :class:`UserRandom` keep Locust's behaviour.
+    """
+    from locust.user.task import DefaultTaskSet, TaskSet
+
+    if getattr(TaskSet.get_next_task, "_chainbench", False):
+        return
+
+    def picker_for(task_set: t.Any) -> Random | None:
+        return getattr(getattr(task_set.user, "rng", None), "task_picker", None)
+
+    original_task_set = TaskSet.get_next_task
+    original_default = DefaultTaskSet.get_next_task
+
+    def task_set_next(self: t.Any) -> t.Any:
+        picker = picker_for(self)
+        if picker is None or not self.tasks:
+            return original_task_set(self)
+        return picker.choice(self.tasks)
+
+    def default_next(self: t.Any) -> t.Any:
+        picker = picker_for(self)
+        if picker is None or not self.user.tasks:
+            return original_default(self)
+        return picker.choice(self.user.tasks)
+
+    setattr(task_set_next, "_chainbench", True)
+    setattr(TaskSet, "get_next_task", task_set_next)
+    setattr(DefaultTaskSet, "get_next_task", default_next)

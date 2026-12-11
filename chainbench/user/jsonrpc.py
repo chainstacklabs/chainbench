@@ -1,5 +1,4 @@
 import logging
-import random
 import typing as t
 
 from locust import tag, task
@@ -145,6 +144,6 @@ class JrpcHttpUser(HttpUser):
     ) -> None:
         """Make a Batch JSON-RPC call."""
         rpc_calls: list[RpcCall] = expand_rpc_calls(weighted_rpc_calls)
-        random_rpc_calls: list[RpcCall] = random.choices(rpc_calls, k=calls_per_batch)
+        random_rpc_calls: list[RpcCall] = self.rng.choices(rpc_calls, k=calls_per_batch)
 
         self.make_batch_rpc_call(random_rpc_calls, name=name, path=path)

@@ -1,4 +1,5 @@
 import logging
+import random
 import time
 import traceback
 import typing as t
@@ -14,6 +15,16 @@ from chainbench.test_data import Block, EvmTestData, TestData
 from chainbench.test_data.blockchain import BlockNotFoundError, InvalidBlockError
 from chainbench.test_data.evm import ChainId
 from chainbench.user.common import all_methods
+from chainbench.util.rng import (
+    DEFAULT_SEED,
+    derive_seed,
+    get_run_seed,
+    get_worker_rank,
+    install_task_picker,
+    reset_for_new_test,
+    set_run_seed,
+    set_worker_rank,
+)
 from chainbench.util.timer import Timer
 
 logger = logging.getLogger(__name__)
@@ -71,12 +82,39 @@ def cli_custom_arguments(parser: LocustArgumentParser):
         help="Last block number to be used for fetching test data.",
         include_in_web_ui=False,
     )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SEED,
+        help="Seed for randomly selecting test data and request parameters. Runs with the same seed, "
+        "user count and worker count pick the same test data and parameters.",
+        include_in_web_ui=False,
+    )
+
+
+def get_dispatch_ranks(client_ids: t.Iterable[str]) -> dict[str, int]:
+    """Position of each worker in the order Locust's UsersDispatcher hands out users.
+
+    Mirrors UsersDispatcher._sort_workers: workers sorted by id, then by their index among workers on the same host.
+    Locust's own worker_index follows connection order instead, which changes between runs.
+    """
+    by_id = sorted(client_ids)
+    per_host: dict[str, int] = {}
+    index_within_host: dict[str, int] = {}
+    for client_id in by_id:
+        host = client_id.split("_")[0]
+        index_within_host[client_id] = per_host.get(host, 0)
+        per_host[host] = index_within_host[client_id] + 1
+    order = sorted(by_id, key=lambda client_id: (index_within_host[client_id], client_id))
+    return {client_id: rank for rank, client_id in enumerate(order)}
 
 
 def send_msg_to_workers(master_runner: MasterRunner, msg_type: str, data: dict[str, t.Any]):
-    for i, worker in enumerate(master_runner.clients):
-        master_runner.send_message(msg_type, {"data": (data, i)}, worker)
-        logger.debug(f"{msg_type} sent to worker {i}")
+    # Each worker also receives its dispatch rank, which seeds its users (see chainbench/util/rng.py)
+    ranks = get_dispatch_ranks(master_runner.clients.keys())
+    for worker, rank in ranks.items():
+        master_runner.send_message(msg_type, {"data": (data, rank)}, worker)
+        logger.debug(f"{msg_type} sent to worker {rank}")
 
 
 def setup_test_data(environment: Environment, msg: Message, **kwargs):
@@ -85,6 +123,7 @@ def setup_test_data(environment: Environment, msg: Message, **kwargs):
     worker_index: int = msg.data["data"][1]
 
     if isinstance(environment.runner, WorkerRunner):
+        set_worker_rank(worker_index)
         for user in environment.runner.user_classes:
             if hasattr(user, "test_data"):
                 test_data_class_name: str = type(user.test_data).__name__
@@ -173,6 +212,9 @@ def on_init(environment: Environment, **_kwargs):
     logger.debug("init.add_listener: Host: %s", environment.host)
 
     host_under_test: str = environment.host or "Default host"
+
+    seed = set_run_seed(getattr(environment.parsed_options, "seed", None))
+    logger.info("Seed: %s", seed)
 
     if isinstance(environment.runner, WorkerRunner):
         # Print worker details to the log
@@ -291,6 +333,12 @@ def on_test_start(environment: Environment, **_kwargs):
             f"The test is started, Environment: {environment.runner}",
         )
         Timer.set_timer(environment.runner.worker_index)
+        # The master's options, --seed included, reach workers with the spawn message that fires this event
+        set_run_seed(getattr(environment.parsed_options, "seed", None))
+        # Users are created after this event, so a new test in the same session numbers them from the start again
+        reset_for_new_test()
+        # Seed the process-wide generator too, which Locust still uses for wait times
+        random.seed(derive_seed(get_run_seed(), "locust", get_worker_rank(environment)))
 
 
 # Listener for the test stop event
@@ -308,6 +356,7 @@ def on_test_stop(environment: Environment, **_kwargs):
 
 
 def setup_event_listeners():
+    install_task_picker()
     events.init_command_line_parser.add_listener(cli_custom_arguments)
     events.test_start.add_listener(on_test_start)
     events.test_stop.add_listener(on_test_stop)
