@@ -256,6 +256,21 @@ chainbench list clients
 ```
 If you don't specify the `--clients` option, the tool will default to Ethereum JSON-RPC Specification (eth).
 
+For EVM endpoints, discovery also checks whether the node is an archive node by requesting an account balance at block 1.
+Full nodes prune that state and return an error such as `missing trie node`; archive nodes return the balance. The result
+is reported as undetermined when it can't be told apart:
+- the chain is shorter than 100,000 blocks, so a full node may still hold all historical state;
+- the error isn't a known pruned-state error, e.g. a rate limit or an HTTP error;
+- block 1 is refused but state 100,000 blocks back is served. That is either an archive node whose early history is
+  served by a separate legacy node (OP Mainnet before Bedrock, Arbitrum One before Nitro) or a node with a long pruning window.
+
+To also save the results to a file, use `--output` with a `.json` or `.csv` file name:
+```shell
+chainbench discover https://node-url --clients geth --output results.json
+```
+Only the endpoint's scheme, host and port are written to the file, so access keys in the URL path or query are not saved.
+A key that is part of the host name itself is still written.
+
 ### Solana Yellowstone gRPC benchmarks
 
 `chainbench grpc` benchmarks Solana Yellowstone (Geyser) gRPC endpoints. It delegates
