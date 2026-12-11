@@ -1,4 +1,7 @@
+import re
+import shlex
 import subprocess
+import typing as t
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -117,6 +120,15 @@ def get_target_client_version(target_url: str) -> str:
         return "unknown"
 
 
+def quote_arg(value: t.Any) -> str:
+    """Quote a command argument that contains whitespace or quotes, for shlex.split.
+
+    Arguments without them are left as is, so Windows paths (split with posix=False) keep working.
+    """
+    text = str(value)
+    return shlex.quote(text) if re.search(r"[\s'\"]", text) else text
+
+
 @dataclass
 class LocustOptions:
     profile_path: Path
@@ -147,6 +159,8 @@ class LocustOptions:
     ref_url: str | None = None
     start_block: int | None = None
     end_block: int | None = None
+    test_data_file: Path | None = None
+    save_test_data: Path | None = None
 
     def get_master_command(self) -> str:
         """Generate master command."""
@@ -156,14 +170,21 @@ class LocustOptions:
             f"--master-bind-host {self.host} --master-bind-port {self.port} "
             f"--web-host {self.host} "
             f"-u {self.users} -r {self.spawn_rate} --run-time {self.test_time} "
-            f"--html {self.results_path}/report.html --csv {self.results_path}/report.csv "
-            f"--logfile {self.results_path}/report.log "
+            f"--html {quote_arg(self.results_path / 'report.html')} "
+            f"--csv {quote_arg(self.results_path / 'report.csv')} "
+            f"--logfile {quote_arg(self.results_path / 'report.log')} "
             f"--loglevel {self.log_level} --expect-workers {self.workers} "
             f"--size {self.size}"
         )
 
         if self.enable_class_picker:
             command += " --class-picker"
+
+        # Only the master fetches or loads test data; workers receive it from the master
+        if self.test_data_file is not None:
+            command += f" --test-data-file {quote_arg(self.test_data_file)}"
+        if self.save_test_data is not None:
+            command += f" --save-test-data {quote_arg(self.save_test_data)}"
 
         return self.get_extra_options(command)
 
@@ -172,7 +193,8 @@ class LocustOptions:
         profile_args = f"{self.profile_path},{self.shape_path}" if self.shape_path else self.profile_path
         command = (
             f"locust -f {profile_args} --worker --master-host {self.host} --master-port {self.port} "
-            f"--logfile {self.results_path}/worker_{worker_id}.log --loglevel {self.log_level} --stop-timeout 30"
+            f"--logfile {quote_arg(self.results_path / f'worker_{worker_id}.log')} "
+            f"--loglevel {self.log_level} --stop-timeout 30"
         )
         return self.get_extra_options(command)
 

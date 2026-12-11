@@ -130,6 +130,8 @@ This will run a load test with a general BSC profile.
 - `--ref-url`: Specifies the reference blockchain node URL that will be used to fetch test data from before the benchmark starts.
 - `--start-block`: Starting block number to use when generating test data. Must be used together with `--end-block`.
 - `--end-block`: Ending block number to use when generating test data. Must be greater than `--start-block`. Note: if `--use-latest-blocks` is set, this custom range is ignored.
+- `--save-test-data`: Saves the test data used by the run to a file so it can be reused later with `--test-data-file`.
+- `--test-data-file`: Loads test data from a file saved with `--save-test-data` instead of fetching it from the node.
 
 You may also run `chainbench start --help` for the full list of parameters and flags.
 
@@ -203,6 +205,19 @@ chainbench start --profile evm.light --users 50 --workers 2 --test-time 1h --tar
 
 With test data size S and `--use-latest-blocks` flag, the tool will generate test data using the latest 100 blocks.
 Chainbench will keep the test data up to date by running a background process that will update the test data with latest blocks.
+
+### Test Data Files
+Fetching test data can take a while for larger sizes, and the blocks a run picks depend on the chain head at the time it
+starts. To reuse exactly the same test data across runs, save it once and load it in later runs:
+```shell
+chainbench start --profile evm.light --target https://node-url --size M --save-test-data test-data/ethereum-m.json --headless --autoquit
+chainbench start --profile evm.heavy --target https://other-node-url --test-data-file test-data/ethereum-m.json --headless --autoquit
+```
+A test data file can be used with any profile of the same chain type (for example, any EVM profile). For EVM chains, the
+target's chain id must match the chain id the file was saved from. `--test-data-file` cannot be combined with
+`--use-latest-blocks`, and `--size`, `--start-block`, `--end-block` and `--ref-url` are ignored when it is set.
+The run prints when the file was saved. Nodes that keep only recent history (such as most Solana RPC nodes) may no
+longer serve the blocks in an older file.
 
 ### Monitors
 Monitors are separate processes that run during the test to collect or process some additional data and metrics relevant to the test.

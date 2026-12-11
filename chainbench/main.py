@@ -221,6 +221,18 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
 )
 @click.option("--start-block", default=None, help="Start block for test data", type=int)
 @click.option("--end-block", default=None, help="End block for test data", type=int)
+@click.option(
+    "--test-data-file",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, file_okay=True, path_type=Path),
+    help="Load test data from a file saved with --save-test-data instead of fetching it from the node.",
+)
+@click.option(
+    "--save-test-data",
+    default=None,
+    type=click.Path(dir_okay=False, file_okay=True, writable=True, path_type=Path),
+    help="Save the test data used by this run to a file, to reuse in later runs with --test-data-file.",
+)
 @click.pass_context
 def start(
     ctx: Context,
@@ -257,6 +269,8 @@ def start(
     ref_url: str | None = None,
     start_block: int | None = None,
     end_block: int | None = None,
+    test_data_file: Path | None = None,
+    save_test_data: Path | None = None,
 ) -> None:
     if start_block is not None or end_block is not None:
         if start_block is None or end_block is None:
@@ -264,6 +278,36 @@ def start(
         else:
             if end_block < start_block:
                 raise ValueError("end-block must be greater than start-block.")
+
+    if test_data_file is not None:
+        if use_latest_blocks:
+            raise click.BadParameter(
+                "--use-latest-blocks keeps test data at the chain head, so it cannot be used with a saved file.",
+                param_hint="--test-data-file",
+            )
+        ignored = [
+            name
+            for name, value in (
+                ("--size", size),
+                ("--start-block", start_block),
+                ("--end-block", end_block),
+                ("--ref-url", ref_url),
+            )
+            if value is not None
+        ]
+        if ignored:
+            click.echo(f"WARNING: {', '.join(ignored)} ignored when --test-data-file is used.")
+
+    if save_test_data is not None:
+        # check now rather than after fetching all the test data
+        try:
+            save_test_data.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise click.BadParameter(f"Cannot create {save_test_data.parent}: {e}", param_hint="--save-test-data")
+        if not os.access(save_test_data if save_test_data.exists() else save_test_data.parent, os.W_OK):
+            raise click.BadParameter(f"{save_test_data} is not writable", param_hint="--save-test-data")
+        if save_test_data.exists():
+            click.echo(f"WARNING: {save_test_data} exists and will be overwritten.")
 
     if notify:
         click.echo(f"Notify when test is finished using topic: {notify}")
@@ -403,6 +447,8 @@ def start(
         ref_url=ref_url,
         start_block=start_block,
         end_block=end_block,
+        test_data_file=test_data_file.resolve() if test_data_file else None,
+        save_test_data=save_test_data.resolve() if save_test_data else None,
     )
     # Start the Locust master
     master_command = locust_options.get_master_command()

@@ -197,6 +197,12 @@ class TestData(t.Generic[B]):
         size = Size(**data["size"])
         self._data = BlockchainData(size)
         self.data.block_range = BlockRange(**data["block_range"])
+        # Blocks are present when loading a saved test data file; the initial message from the master has none
+        for block_data in data.get("blocks", []):
+            self.data.push_block(self.get_block_from_data(block_data))
+        if self.data.blocks:
+            # push_block only recalculates the range once the size limit is exceeded, so restore it as saved
+            self.data.block_range = BlockRange(**data["block_range"])
 
     @staticmethod
     def get_random_bool(rng: RNG | None = None) -> bool:
