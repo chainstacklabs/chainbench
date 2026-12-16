@@ -21,6 +21,7 @@ solders = "^0.26.0"
 websocket-client = "^1.8.0"
 orjson = "^3.11.2"
 wsaccel = "^0.6.7"
+tomli = {version = "^2.0.1", python = "<3.11"}
 
 [tool.poetry.group.dev.dependencies]
 black = "^24.10.0"

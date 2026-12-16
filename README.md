@@ -123,7 +123,7 @@ This will run a load test with a general BSC profile.
 - `--autoquit`: Tells the Chainbench tool to automatically quit after the test has finished. This is useful for running the benchmark in an automated environment where manual intervention is not desired.
 - `--help`: Displays the help message.
 - `--debug-trace-methods`: Enables tasks tagged with debug or trace to be executed
-- `-E`, `--exclude-tags`: Exclude tasks tagged with custom tags from the test. You may specify this option multiple times.
+- `-E`, `--exclude-tags`: Exclude tasks tagged with custom tags from the test. You may specify this option multiple times, or give a comma-separated list, e.g. `-E custom-tag,other-tag`.
 - `--use-latest-blocks`: Use latest blocks for test data generation and runs a background process to update the test data with latest blocks.
 - `--size`: Specifies the test data size. Available values are XS, S, M, L, XL. Default is S.
 - `--batch`: Runs the test using batch requests. This will send multiple requests in a single batch request. The number of requests in a batch can be specified using the `--batch-size` flag. Default batch size is 10.
@@ -135,6 +135,35 @@ This will run a load test with a general BSC profile.
 - `--test-data-file`: Loads test data from a file saved with `--save-test-data` instead of fetching it from the node.
 
 You may also run `chainbench start --help` for the full list of parameters and flags.
+
+### Config File
+Instead of passing every option on the command line, you can put them in a TOML file and pass it with `--config` (or `-c`):
+```toml
+[start]
+profile = "evm.light"
+target = "https://node-url"
+users = 50
+workers = 2
+test-time = "10m"
+headless = true
+autoquit = true
+exclude-tags = ["custom-tag"]
+```
+```shell
+chainbench start --config chainbench.toml
+chainbench start --config chainbench.toml --users 100   # command line options override the file
+```
+Each table is named after a command (`[start]`, `[discover]`), and keys are the command's long option names. Relative paths
+are resolved against the config file's directory. See [chainbench.example.toml](chainbench.example.toml) for an example.
+
+- Anything given on the command line wins over the file. That includes choosing what to run: a method, `--profile-path` or `--profile` on the command line replaces whichever of `method`, `profile-path` and `profile` the file sets, e.g. `chainbench start -c chainbench.toml eth_blockNumber` runs the method even if the file sets `profile`.
+- `profile-dir` from the file still applies to a `--profile` given on the command line, and a `-d` given on the command line is where the file's `profile` is looked up. A `-d` on the command line also replaces a `method` or `profile-path` from the file, so it runs the file's `profile` from that directory, or the whole directory.
+- When the command line gives two options that compete, the one that is not used is reported, e.g. `--profile-path` with a method.
+- To clear a value the file sets, pass an empty string, e.g. `--profile ""` (with `-d` this runs every profile in the directory), `--shape ""`, `--start-block "" --end-block ""`, `-m ""`, `--test-data-file ""` or `-E ""`. An empty string in the file also leaves the option unset.
+- To turn off a flag the file turns on, use its `--no-` form, e.g. `--no-headless` or `--no-use-latest-blocks`.
+- Options that take a comma-separated list are written as one string, e.g. `clients = "geth,erigon"`. Options you can repeat on the command line, like `exclude-tags`, take a TOML list or a comma-separated string.
+- Numbers are accepted for text options and used as text, e.g. `test-time = 60` is the same as `--test-time 60` (60 seconds).
+- The whole file is checked, so a mistake in `[discover]` is reported when running `start` too. Each option can appear once per table (`test-time` and `test_time` are the same option), and `--config` can only be given once.
 
 ### Profiles
 Default profiles are located in the [`profile`](chainbench/profile) directory. For a tutorial on how to create custom profiles, please refer to [this document](docs/PROFILE.md).

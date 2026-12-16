@@ -23,6 +23,17 @@ from chainbench.util.cli import (
     get_profile_path,
     get_profiles,
 )
+from chainbench.util.config import (
+    ConfigCommand,
+    OptionalChoice,
+    OptionalInt,
+    OptionalPath,
+    OptionalStr,
+    config_option,
+    drop_config_values_overridden_by_cli,
+    from_command_line,
+    from_config_file,
+)
 from chainbench.util.event import TEST_DATA_EXIT_CODE
 from chainbench.util.monitor import monitors
 from chainbench.util.notify import NoopNotifier, Notifier
@@ -58,8 +69,6 @@ def validate_method(ctx: Context, param: Parameter, value: str) -> str:
             raise click.BadParameter(
                 f"Method {value} is not supported. " f"Use 'chainbench list methods' to list all available methods."
             )
-        if "profile" in ctx.params:
-            click.echo("WARNING: Profile and Profile Directory options are ignored when method argument is used.")
     return value
 
 
@@ -74,29 +83,13 @@ def profile_exists(profile: str, profile_dir: Path) -> None:
 
 def validate_profile_dir(ctx: Context, param: Parameter, value: Path) -> Path | None:
     if value is not None:
-        profile_dir = Path(value)
-        if "profile" in ctx.params:
-            profile_exists(ctx.params["profile"], profile_dir)
-        return profile_dir
+        return Path(value)
     else:
         return None
 
 
-def validate_profile(ctx: Context, param: Parameter, value: str) -> str:
-    if value is not None:
-        if "profile_dir" in ctx.params:
-            profile_exists(value, ctx.params["profile_dir"])
-        if "method" in ctx.params:
-            click.echo("WARNING: Profile and Profile Directory options are ignored when method argument is used.")
-    return value
-
-
 def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     if value is not None:
-        if "profile_dir" or "profile" in ctx.params:
-            click.echo("WARNING: Profile and Profile Directory options are ignored when --profile-path flag is used.")
-        if "method" in ctx.params:
-            click.echo("WARNING: Profile and Profile Directory options are ignored when method argument is used.")
         """Validate profile path."""
         abs_profile_path = Path(value).resolve()
         if not abs_profile_path.exists():
@@ -105,26 +98,74 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     return value
 
 
+def _join_option_names(names: list[str]) -> str:
+    options = [f"--{name.replace('_', '-')}" for name in names]
+    if len(options) == 1:
+        return f"{options[0]} is"
+    return f"{', '.join(options[:-1])} and {options[-1]} are"
+
+
+def resolve_profile_selection(
+    ctx: Context,
+    method: str | None,
+    profile_path: Path | None,
+    profile: str | None,
+    profile_dir: Path | None,
+) -> str | None:
+    """Check the options that choose what to run, once all of them are known.
+
+    A method beats --profile-path, which beats --profile (looked up in --profile-dir). An option that loses is
+    reported when it was given on the command line, or set in the same place as the winner. A config file value
+    that loses to the command line is not, as that is the documented precedence. Returns the profile to run, or
+    None when a method or profile path is run instead.
+    """
+    if method is None and profile_path is None:
+        if profile is not None and profile_dir is not None:
+            try:
+                profile_exists(profile, profile_dir)
+            except click.BadParameter as e:
+                raise click.BadParameter(e.message, ctx=ctx, param_hint="'-p' / '--profile'")
+        return profile
+
+    if method is not None:
+        winner, used = "method", "a method argument is used"
+    else:
+        winner, used = "profile_path", "--profile-path is used"
+    losers = {"profile_path": profile_path, "profile": profile, "profile_dir": profile_dir}
+    losers.pop(winner, None)
+    ignored = [
+        name
+        for name, value in losers.items()
+        if value is not None
+        and (from_command_line(ctx, name) or from_config_file(ctx, name) == from_config_file(ctx, winner))
+    ]
+    if ignored:
+        click.echo(f"WARNING: {_join_option_names(ignored)} ignored when {used}.")
+    return None
+
+
 @cli.command(
+    cls=ConfigCommand,
     help="Start a load test on the specified method. "
     "Alternatively, you can specify a profile to run using the --profile option instead. "
     "By default, the results are saved in the "
     "./results/{profile_or_method_name}/{YYYY-mm-dd_HH-MM-SS} directory.",
 )
 @click.argument("method", default=None, callback=validate_method, required=False)
+@config_option
 @click.option(
     "-d",
     "--profile-dir",
     default=None,
     callback=validate_profile_dir,
-    type=click.Path(exists=True, dir_okay=True, file_okay=False, path_type=Path),
+    type=OptionalPath(exists=True, dir_okay=True, file_okay=False, path_type=Path),
     help="Profile directory",
 )
 @click.option(
     "-p",
     "--profile",
     default=None,
-    callback=validate_profile,
+    type=OptionalStr(),
     help="Profile to run",
     show_default=True,
 )
@@ -132,7 +173,7 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     "--profile-path",
     default=None,
     callback=validate_profile_path,
-    type=click.Path(exists=True, dir_okay=False, file_okay=True, path_type=Path),
+    type=OptionalPath(exists=True, dir_okay=False, file_okay=True, path_type=Path),
     help="Path to profile locustfile to be run. Overrides --profile and --profile-dir options.",
     show_default=True,
 )
@@ -140,6 +181,7 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     "-s",
     "--shape",
     default=None,
+    type=OptionalStr(),
     help="Shape of load pattern",
 )
 @click.option("-H", "--host", default=MASTER_HOST, help="Host to run on", show_default=True)
@@ -168,22 +210,23 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     type=click.Path(dir_okay=True, file_okay=False, writable=True, path_type=Path),
     show_default=True,
 )
-@click.option("--headless", is_flag=True, help="Run in headless mode")
-@click.option("--autoquit", is_flag=True, help="Auto quit after test")
-@click.option("--target", default=None, help="Endpoint to test")
-@click.option("--run-id", default=None, help="ID of the test")
-@click.option("--notify", default=None, help="Notify when test is finished")
+@click.option("--headless/--no-headless", is_flag=True, help="Run in headless mode")
+@click.option("--autoquit/--no-autoquit", is_flag=True, help="Auto quit after test")
+@click.option("--target", default=None, type=OptionalStr(), help="Endpoint to test")
+@click.option("--run-id", default=None, type=OptionalStr(), help="ID of the test")
+@click.option("--notify", default=None, type=OptionalStr(), help="Notify when test is finished")
 @click.option(
     "-m",
     "--monitor",
     default=[],
     help="Add a monitor to collect additional data or metrics. "
     "You may specify this option multiple times for different monitors",
-    type=click.Choice(["sync-lag-monitor"], case_sensitive=False),
+    type=OptionalChoice(["sync-lag-monitor"], case_sensitive=False),
     multiple=True,
+    callback=lambda ctx, param, value: [m for m in value if m],
 )
 @click.option(
-    "--batch",
+    "--batch/--no-batch",
     is_flag=True,
     help="Run tests in batch mode. This will make requests in batches for json-rpc methods. The number of requests in "
     "a batch can be specified using the `--batch-size` flag",
@@ -194,7 +237,7 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     help="The number of requests in " "a batch for json-rpc methods. This flag is only used when `--batch` flag is set",
 )
 @click.option(
-    "--debug-trace-methods",
+    "--debug-trace-methods/--no-debug-trace-methods",
     is_flag=True,
     help="Enable tasks tagged with debug or trace to be executed",
 )
@@ -202,11 +245,12 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     "-E",
     "--exclude-tags",
     default=[],
-    help="Exclude tasks tagged with custom tags from the test. " "You may specify this option multiple times",
+    help="Exclude tasks tagged with custom tags from the test. "
+    "You may specify this option multiple times or give a comma-separated list",
     multiple=True,
 )
-@click.option("--timescale", is_flag=True, help="Export data to PG with timescale extension")
-@click.option("--pg-host", default=None, help="Hostname of PG instance with timescale extension")
+@click.option("--timescale/--no-timescale", is_flag=True, help="Export data to PG with timescale extension")
+@click.option("--pg-host", default=None, type=OptionalStr(), help="Hostname of PG instance with timescale extension")
 @click.option(
     "--pg-port",
     default=5432,
@@ -214,16 +258,17 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
     show_default=True,
 )
 @click.option("--pg-username", default="postgres", help="PG username", show_default=True)
-@click.option("--pg-password", default=None, help="PG password")
-@click.option("--use-latest-blocks", is_flag=True, help="Uses latest blocks for test data")
-@click.option("--size", default=None, help="Set the size of the test data. e.g. --size S")
+@click.option("--pg-password", default=None, type=OptionalStr(), help="PG password")
+@click.option("--use-latest-blocks/--no-use-latest-blocks", is_flag=True, help="Uses latest blocks for test data")
+@click.option("--size", default=None, type=OptionalStr(), help="Set the size of the test data. e.g. --size S")
 @click.option(
     "--ref-url",
     default=None,
+    type=OptionalStr(),
     help="Reference Node URL for retrieving test data before test starts. If not specified, target url is used.",
 )
-@click.option("--start-block", default=None, help="Start block for test data", type=int)
-@click.option("--end-block", default=None, help="End block for test data", type=int)
+@click.option("--start-block", default=None, help="Start block for test data", type=OptionalInt())
+@click.option("--end-block", default=None, help="End block for test data", type=OptionalInt())
 @click.option(
     "--seed",
     default=DEFAULT_SEED,
@@ -235,19 +280,19 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
 @click.option(
     "--test-data-file",
     default=None,
-    type=click.Path(exists=True, dir_okay=False, file_okay=True, path_type=Path),
+    type=OptionalPath(exists=True, dir_okay=False, file_okay=True, path_type=Path),
     help="Load test data from a file saved with --save-test-data instead of fetching it from the node.",
 )
 @click.option(
     "--save-test-data",
     default=None,
-    type=click.Path(dir_okay=False, file_okay=True, writable=True, path_type=Path),
+    type=OptionalPath(dir_okay=False, file_okay=True, writable=True, path_type=Path),
     help="Save the test data used by this run to a file, to reuse in later runs with --test-data-file.",
 )
 @click.pass_context
 def start(
     ctx: Context,
-    profile: str,
+    profile: str | None,
     profile_dir: Path | None,
     profile_path: Path | None,
     shape: str | None,
@@ -284,12 +329,28 @@ def start(
     test_data_file: Path | None = None,
     save_test_data: Path | None = None,
 ) -> None:
+    # method, --profile-path and --profile are alternatives; one typed on the command line beats the config file
+    selectors = drop_config_values_overridden_by_cli(ctx, ["method", "profile_path", "profile"])
+    method, profile_path, profile = selectors["method"], selectors["profile_path"], selectors["profile"]
+    if from_command_line(ctx, "profile_dir"):
+        # -d on the command line asks for a profile from that directory (the file's profile, if any) or the whole
+        # directory, so it also beats a method or profile path from the config file
+        if method is not None and from_config_file(ctx, "method"):
+            click.echo("Ignoring 'method' from the config file: overridden by --profile-dir on the command line")
+            method = None
+        if profile_path is not None and from_config_file(ctx, "profile_path"):
+            click.echo("Ignoring 'profile-path' from the config file: overridden by --profile-dir on the command line")
+            profile_path = None
+    profile = resolve_profile_selection(ctx, method, profile_path, profile, profile_dir)
+
     if start_block is not None or end_block is not None:
         if start_block is None or end_block is None:
             raise ValueError("Both start-block and end-block are required for specifying custom block range.")
         else:
             if end_block < start_block:
                 raise ValueError("end-block must be greater than start-block.")
+        if use_latest_blocks:
+            click.echo("WARNING: --start-block and --end-block are ignored when --use-latest-blocks is set.")
 
     if test_data_file is not None:
         if use_latest_blocks:
@@ -399,10 +460,11 @@ def start(
         else:
             profile = "test_method"
         click.echo(f"Testing method: {method}")
-        test_plan = method
+        test_plan: str | None = method
     else:
         click.echo(f"Testing profile: {profile}")
         test_plan = profile
+    assert profile is not None  # set above for a method, a profile, a profile path and a directory
 
     if shape is not None:
         shapes_dir = get_base_path(__file__) / "shapes"
@@ -425,10 +487,8 @@ def start(
 
     click.echo(f"Seed: {seed}")
 
-    custom_exclude_tags: list[str] = []
-    if exclude_tags:
-        for tag in exclude_tags:
-            custom_exclude_tags.append(tag)
+    # -E a,b is the same as -E a -E b, and -E "" adds nothing, so it can clear tags set in the config file
+    custom_exclude_tags = [part.strip() for tag in exclude_tags for part in tag.split(",") if part.strip()]
 
     if not debug_trace_methods:
         custom_exclude_tags.extend(["trace", "debug"])
@@ -544,8 +604,8 @@ def start(
 def validate_clients(ctx: Context, param: Parameter, value: str) -> list[str]:
     from chainbench.tools.discovery.rpc import RpcDiscovery
 
-    if value is not None:
-        input_client_list = value.split(",")
+    if value:
+        input_client_list = [client.strip() for client in value.split(",") if client.strip()]
         client_list: list[str] = []
         for client in RpcDiscovery.get_clients():
             client_list.extend(client.get_cli_argument_names())
@@ -562,11 +622,13 @@ def validate_clients(ctx: Context, param: Parameter, value: str) -> list[str]:
 
 
 @cli.command(
+    cls=ConfigCommand,
     help="Discover methods available on target endpoint.\n"
     "Example usage:\n"
     "chainbench discover https://eth-rpc-endpoint --clients geth,erigon",
 )
 @click.argument("endpoint", default=None)
+@config_option
 @click.option(
     "--clients",
     callback=validate_clients,
