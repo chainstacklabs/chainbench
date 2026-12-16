@@ -435,7 +435,9 @@ def start(
             user_classes[key] = value
     test_data_types = set()
     for user_class in user_classes.values():
-        test_data_types.add(type(getattr(user_class, "test_data")).__name__)
+        # Some users, such as WebSocket subscription users, need no test data
+        if hasattr(user_class, "test_data"):
+            test_data_types.add(type(user_class.test_data).__name__)
 
     if test_by_directory:
         if len(test_data_types) > 1:
@@ -562,7 +564,7 @@ def start(
             tags=["loudspeaker"],
         )
 
-    if list(test_data_types)[0] == "SolanaTestData":
+    if "SolanaTestData" in test_data_types:
         user: type[SolanaUser] | type[EvmUser] = SolanaUser
     else:
         user = EvmUser
