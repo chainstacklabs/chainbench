@@ -131,6 +131,8 @@ This will run a load test with a general BSC profile.
 - `--start-block`: Starting block number to use when generating test data. Must be used together with `--end-block`.
 - `--end-block`: Ending block number to use when generating test data. Must be greater than `--start-block`. Note: if `--use-latest-blocks` is set, this custom range is ignored.
 - `--seed`: Seed for randomly selecting test data and request parameters. Defaults to 42, so runs over the same block range pick the same test data and parameters unless you set a different seed.
+- `--save-test-data`: Saves the test data used by the run to a file so it can be reused later with `--test-data-file`.
+- `--test-data-file`: Loads test data from a file saved with `--save-test-data` instead of fetching it from the node.
 
 You may also run `chainbench start --help` for the full list of parameters and flags.
 
@@ -221,9 +223,10 @@ chainbench start --profile evm.light --users 50 --workers 2 --target https://nod
 The seed reproduces the random choices, not the blockchain data they are made from. Things that still change the
 selection between runs:
 - By default, test data blocks are chosen from a range that ends at the chain head, so a chain that has advanced gives
-  different blocks. On EVM chains, pin the range with `--start-block` and `--end-block` to keep the blocks fixed. On
-  Solana the range also starts at the node's oldest available block. With `--use-latest-blocks`, the test data follows
-  the chain head.
+  different blocks. To keep the blocks fixed, save the test data once and load it in later runs (see
+  [Test Data Files](#test-data-files)), or on EVM chains pin the range with `--start-block` and `--end-block`. On Solana
+  the range also starts at the node's oldest available block. With `--use-latest-blocks`, the test data follows the
+  chain head.
 - When fetching a block fails, it is retried with a newly drawn block, so a run with fetch errors can end up with
   different blocks.
 - How many requests each user sends depends on test duration and response times: longer runs, or runs against a faster
@@ -235,6 +238,26 @@ selection between runs:
 - Task choice is seeded for Locust's standard task sets. Custom profiles using `MarkovTaskSet` still pick their next
   task with Python's global random module.
 - JSON-RPC request ids are still random, so raw request bodies differ between runs even when the parameters match.
+
+### Test Data Files
+Fetching test data can take a while for larger sizes, and the blocks a run picks depend on the chain head at the time it
+starts. To reuse exactly the same test data across runs, save it once and load it in later runs:
+```shell
+chainbench start --profile evm.light --target https://node-url --size M --save-test-data test-data/ethereum-m.json --headless --autoquit
+chainbench start --profile evm.heavy --target https://other-node-url --test-data-file test-data/ethereum-m.json --headless --autoquit
+```
+A test data file can be used with any profile of the same chain type (for example, any EVM profile). For EVM chains, the
+target's chain id must match the chain id the file was saved from. Files for other chains, such as Solana or the Ethereum
+beacon chain, are not checked against the target's network, so make sure you load a file saved from the same network.
+`--test-data-file` cannot be combined with `--use-latest-blocks`, and `--size`, `--start-block`, `--end-block` and
+`--ref-url` are ignored when it is set.
+The run prints when the data in the file was fetched; saving a loaded file again keeps that time. Nodes that keep only
+recent history (such as most Solana RPC nodes) may no longer serve the blocks in an older file.
+
+Test data files store every block with its full list of transactions, so they grow quickly with the size. As a rough
+guide for Ethereum mainnet, a block takes 100–200 KB, which makes an M file 100–200 MB and an L file 1–2 GB. Loading a
+file takes about five times its size in memory on the master, which reads it. Workers receive the blocks from the master
+and only hold the blocks themselves.
 
 ### Monitors
 Monitors are separate processes that run during the test to collect or process some additional data and metrics relevant to the test.
