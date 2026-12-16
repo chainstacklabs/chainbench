@@ -2,6 +2,7 @@ import logging
 import typing as t
 from argparse import Namespace
 from dataclasses import dataclass
+from random import Random
 
 import orjson as json
 from tenacity import retry, stop_after_attempt, wait_fixed
@@ -14,7 +15,6 @@ from chainbench.test_data.blockchain import (
     TestData,
 )
 from chainbench.util.http import HttpClient, HttpErrorLevel, HttpStatusError
-from chainbench.util.rng import RNG
 
 logger = logging.getLogger(__name__)
 
@@ -82,17 +82,17 @@ class EthBeaconBlock(Block):
             committees.append(EthCommittee(committee["index"], validators))
         return EthBeaconBlock(slot, epoch, committees)
 
-    def get_random_committee(self, rng: RNG) -> EthCommittee:
-        return rng.random.choice(self.committees)
+    def get_random_committee(self, rng: Random) -> EthCommittee:
+        return rng.choice(self.committees)
 
-    def get_random_committee_index(self, rng: RNG) -> str:
+    def get_random_committee_index(self, rng: Random) -> str:
         return self.get_random_committee(rng).index
 
-    def get_random_validator_index(self, rng: RNG) -> str:
-        return rng.random.choice(self.get_random_committee(rng).validators).index
+    def get_random_validator_index(self, rng: Random) -> str:
+        return rng.choice(self.get_random_committee(rng).validators).index
 
-    def get_random_validator_indexes(self, count: int, rng: RNG) -> list[str]:
-        start_index = rng.random.randint(0, 128 - count)
+    def get_random_validator_indexes(self, count: int, rng: Random) -> list[str]:
+        start_index = rng.randint(0, 128 - count)
         committee = self.get_random_committee(rng)
         return [validator.index for validator in committee.validators[start_index : start_index + count]]
 
@@ -158,9 +158,9 @@ class EthBeaconTestData(TestData[EthBeaconBlock]):
         committees = [get_committee(committee) for committee in data_dict["committees"]]
         return EthBeaconBlock(slot, epoch, committees)
 
-    def get_random_epoch(self, rng: RNG) -> Epoch:
+    def get_random_epoch(self, rng: Random) -> Epoch:
         return self.get_random_block(rng).epoch
 
     @staticmethod
-    def get_random_validator_status(rng: RNG) -> str:
-        return rng.random.choice(EthValidatorStatuses)
+    def get_random_validator_status(rng: Random) -> str:
+        return rng.choice(EthValidatorStatuses)

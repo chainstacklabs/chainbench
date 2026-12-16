@@ -1,21 +1,20 @@
 import base64
 import re
+from random import Random
 
 from solders.message import Message
 
 from chainbench.test_data import Account, BlockNumber, SolanaTestData, TxHash
 from chainbench.user.jsonrpc import JrpcHttpUser
 from chainbench.util.jsonrpc import RpcCall
-from chainbench.util.rng import RNG, RNGManager
 
 
 class SolanaBaseUser(JrpcHttpUser):
     abstract = True
     test_data = SolanaTestData()
-    rng = RNGManager()
     rpc_error_code_exclusions = [-32007]
 
-    def _create_random_transaction_message(self, rng: RNG) -> Message:
+    def _create_random_transaction_message(self, rng: Random) -> Message:
         import base58
         from solders.hash import Hash
         from solders.instruction import AccountMeta, Instruction
@@ -36,21 +35,21 @@ class SolanaBaseUser(JrpcHttpUser):
         msg = Message.new_with_blockhash(instructions=[inst], blockhash=recent_blockhash, payer=sender)
         return msg
 
-    def _get_fee_for_message_params_factory(self, rng: RNG) -> list[str | dict]:
+    def _get_fee_for_message_params_factory(self, rng: Random) -> list[str | dict]:
         base64_msg = base64.b64encode(bytes(self._create_random_transaction_message(rng))).decode()
         return [base64_msg, {"commitment": "confirmed"}]
 
-    def _simulate_transaction_params_factory(self, rng: RNG) -> list[str | dict]:
+    def _simulate_transaction_params_factory(self, rng: Random) -> list[str | dict]:
         from solders.transaction import Transaction
 
         tx = Transaction.new_unsigned(self._create_random_transaction_message(rng))
         encoded_tx = base64.b64encode(bytes(tx)).decode()
         return [encoded_tx, {"commitment": "confirmed", "encoding": "base64"}]
 
-    def _get_account_info_params_factory(self, rng: RNG) -> list[Account | dict]:
+    def _get_account_info_params_factory(self, rng: Random) -> list[Account | dict]:
         return [self.test_data.get_random_account(rng), {"encoding": "jsonParsed"}]
 
-    def _get_block_params_factory(self, rng: RNG) -> list[BlockNumber | dict]:
+    def _get_block_params_factory(self, rng: Random) -> list[BlockNumber | dict]:
         return [
             self.test_data.get_random_block_number(rng),
             {
@@ -60,58 +59,58 @@ class SolanaBaseUser(JrpcHttpUser):
             },
         ]
 
-    def _get_token_accounts_by_owner_params_factory(self, rng: RNG) -> list[Account | dict]:
+    def _get_token_accounts_by_owner_params_factory(self, rng: Random) -> list[Account | dict]:
         return [
             self.test_data.get_random_account(rng),
             {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},
             {"encoding": "jsonParsed"},
         ]
 
-    def _get_multiple_accounts_params_factory(self, rng: RNG) -> list[list[Account] | dict]:
+    def _get_multiple_accounts_params_factory(self, rng: Random) -> list[list[Account] | dict]:
         return [
-            [self.test_data.get_random_account(rng) for _ in range(2, 2 + rng.random.randint(0, 3))],
+            [self.test_data.get_random_account(rng) for _ in range(2, 2 + rng.randint(0, 3))],
             {"encoding": "jsonParsed"},
         ]
 
-    def _get_transaction_params_factory(self, rng: RNG) -> list[TxHash | dict]:
+    def _get_transaction_params_factory(self, rng: Random) -> list[TxHash | dict]:
         return [
             self.test_data.get_random_tx_hash(rng),
             {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0},
         ]
 
-    def _get_signatures_for_address_params_factory(self, rng: RNG) -> list[Account | dict]:
+    def _get_signatures_for_address_params_factory(self, rng: Random) -> list[Account | dict]:
         return [
             self.test_data.get_random_account(rng),
-            {"limit": rng.random.randint(1, 10)},
+            {"limit": rng.randint(1, 10)},
         ]
 
-    def _random_account_params_factory(self, rng: RNG) -> list[Account | dict]:
+    def _random_account_params_factory(self, rng: Random) -> list[Account | dict]:
         return [
             self.test_data.get_random_account(rng),
             {"commitment": "processed"},
         ]
 
-    def _random_token_account_params_factory(self, rng: RNG) -> list[Account | dict]:
+    def _random_token_account_params_factory(self, rng: Random) -> list[Account | dict]:
         return [self.test_data.get_random_token_account(rng)]
 
-    def _get_signature_statuses_params_factory(self, rng: RNG) -> list[list[TxHash] | dict]:
+    def _get_signature_statuses_params_factory(self, rng: Random) -> list[list[TxHash] | dict]:
         return [
-            [self.test_data.get_random_tx_hash(rng) for _ in range(2, 2 + rng.random.randint(0, 3))],
+            [self.test_data.get_random_tx_hash(rng) for _ in range(2, 2 + rng.randint(0, 3))],
             {"searchTransactionHistory": True},
         ]
 
-    def _get_blocks_params_factory(self, rng: RNG) -> list[BlockNumber | dict]:
+    def _get_blocks_params_factory(self, rng: Random) -> list[BlockNumber | dict]:
         start_number = self.test_data.get_random_block_number(rng)
-        end_number = start_number + rng.random.randint(20, 40)
+        end_number = start_number + rng.randint(20, 40)
         return [
             start_number,
             end_number,
             {"commitment": "confirmed"},
         ]
 
-    def _get_blocks_with_limit_params_factory(self, rng: RNG) -> list[BlockNumber | dict]:
+    def _get_blocks_with_limit_params_factory(self, rng: Random) -> list[BlockNumber | dict]:
         end_number = self.test_data.get_random_block_number(rng)
-        start_number = end_number - rng.random.randint(1, 20)
+        start_number = end_number - rng.randint(1, 20)
         block_len = end_number - start_number
         return [
             start_number,
@@ -119,22 +118,22 @@ class SolanaBaseUser(JrpcHttpUser):
             {"commitment": "confirmed"},
         ]
 
-    def _get_confirmed_signatures_for_address2_params_factory(self, rng: RNG) -> list[Account | dict]:
+    def _get_confirmed_signatures_for_address2_params_factory(self, rng: Random) -> list[Account | dict]:
         return [
             self.test_data.get_random_account(rng),
             {
-                "limit": rng.random.randint(1, 10),
+                "limit": rng.randint(1, 10),
                 "commitment": "confirmed",
             },
         ]
 
-    def _get_recent_prioritization_fees_params_factory(self, rng: RNG) -> list[list[str]]:
-        accounts_len = rng.random.randint(1, 128)
+    def _get_recent_prioritization_fees_params_factory(self, rng: Random) -> list[list[str]]:
+        accounts_len = rng.randint(1, 128)
         return [[self.test_data.get_random_account(rng) for _ in range(accounts_len)]]
 
     # TODO: Fix "Block XXX cleaned up, does not exist on node." error
-    def _get_inflation_reward_params_factory(self, rng: RNG) -> list[list[str] | dict]:
-        accounts_len = rng.random.randint(1, 10)
+    def _get_inflation_reward_params_factory(self, rng: Random) -> list[list[str] | dict]:
+        accounts_len = rng.randint(1, 10)
         return [
             [self.test_data.get_random_account(rng) for _ in range(accounts_len)],
             {"minContextSlot": self.test_data.get_random_block_number(rng)},
@@ -152,23 +151,23 @@ class SolanaBaseUser(JrpcHttpUser):
         ]
 
     @staticmethod
-    def _get_recent_performance_samples_params_factory(rng: RNG) -> list[int]:
-        return [rng.random.randint(1, 50)]
+    def _get_recent_performance_samples_params_factory(rng: Random) -> list[int]:
+        return [rng.randint(1, 50)]
 
-    def _get_slot_leaders_params_factory(self, rng: RNG) -> list[BlockNumber | dict]:
+    def _get_slot_leaders_params_factory(self, rng: Random) -> list[BlockNumber | dict]:
         end = self.test_data.get_random_block_number(rng)
-        length = rng.random.randint(1, 10)
+        length = rng.randint(1, 10)
         start = end - length
         return [start, length]
 
     # TODO: Fix "Invalid param: not a stake account" error
-    def _get_stake_activation_params_factory(self, rng: RNG) -> list[Account | dict]:
+    def _get_stake_activation_params_factory(self, rng: Random) -> list[Account | dict]:
         return [self.test_data.get_random_account(rng)]
 
-    def _token_mint_pubkey_params_factory(self, rng: RNG) -> list[str]:
+    def _token_mint_pubkey_params_factory(self, rng: Random) -> list[str]:
         return [self.test_data.get_random_token_address(rng)]
 
-    def _get_token_accounts_by_delegate_params_factory(self, rng: RNG) -> list[Account | dict]:
+    def _get_token_accounts_by_delegate_params_factory(self, rng: Random) -> list[Account | dict]:
         return [
             self.test_data.get_random_account(rng),
             {
@@ -177,7 +176,7 @@ class SolanaBaseUser(JrpcHttpUser):
             {"encoding": "jsonParsed"},
         ]
 
-    def _is_blockhash_valid_params_factory(self, rng: RNG) -> list[str | dict]:
+    def _is_blockhash_valid_params_factory(self, rng: Random) -> list[str | dict]:
         return [
             self.test_data.get_random_block_hash(rng),
             {"commitment": "processed"},
@@ -190,26 +189,26 @@ class SolanaRpcMethods(SolanaBaseUser):
     def get_account_info(self) -> RpcCall:
         return RpcCall(
             method="getAccountInfo",
-            params=self._get_account_info_params_factory(self.rng.get_rng()),
+            params=self._get_account_info_params_factory(self.rng),
         )
 
     def get_balance(self) -> RpcCall:
         return RpcCall(
             method="getBalance",
-            params=self._random_account_params_factory(self.rng.get_rng()),
+            params=self._random_account_params_factory(self.rng),
         )
 
     def get_block(self) -> RpcCall:
         return RpcCall(
             method="getBlock",
-            params=self._get_block_params_factory(self.rng.get_rng()),
+            params=self._get_block_params_factory(self.rng),
         )
 
     def get_block_commitment(self) -> RpcCall:
         return RpcCall(
             method="getBlockCommitment",
             params=[
-                self.test_data.get_random_block_number(self.rng.get_rng()),
+                self.test_data.get_random_block_number(self.rng),
             ],
         )
 
@@ -229,20 +228,20 @@ class SolanaRpcMethods(SolanaBaseUser):
         return RpcCall(
             method="getBlockTime",
             params=[
-                self.test_data.get_random_block_number(self.rng.get_rng()),
+                self.test_data.get_random_block_number(self.rng),
             ],
         )
 
     def get_blocks(self) -> RpcCall:
         return RpcCall(
             method="getBlocks",
-            params=self._get_blocks_params_factory(self.rng.get_rng()),
+            params=self._get_blocks_params_factory(self.rng),
         )
 
     def get_blocks_with_limit(self) -> RpcCall:
         return RpcCall(
             method="getBlocksWithLimit",
-            params=self._get_blocks_with_limit_params_factory(self.rng.get_rng()),
+            params=self._get_blocks_with_limit_params_factory(self.rng),
         )
 
     @staticmethod
@@ -266,7 +265,7 @@ class SolanaRpcMethods(SolanaBaseUser):
     def get_fee_for_message(self) -> RpcCall:
         return RpcCall(
             method="getFeeForMessage",
-            params=self._get_fee_for_message_params_factory(self.rng.get_rng()),
+            params=self._get_fee_for_message_params_factory(self.rng),
         )
 
     @staticmethod
@@ -314,7 +313,7 @@ class SolanaRpcMethods(SolanaBaseUser):
     def get_inflation_reward(self) -> RpcCall:
         return RpcCall(
             method="getInflationReward",
-            params=self._get_inflation_reward_params_factory(self.rng.get_rng()),
+            params=self._get_inflation_reward_params_factory(self.rng),
         )
 
     @staticmethod
@@ -348,13 +347,13 @@ class SolanaRpcMethods(SolanaBaseUser):
     def get_minimum_balance_for_rent_exemption(self) -> RpcCall:
         return RpcCall(
             method="getMinimumBalanceForRentExemption",
-            params=[self.rng.get_rng().random.randint(1, 100)],
+            params=[self.rng.randint(1, 100)],
         )
 
     def get_multiple_accounts(self) -> RpcCall:
         return RpcCall(
             method="getMultipleAccounts",
-            params=self._get_multiple_accounts_params_factory(self.rng.get_rng()),
+            params=self._get_multiple_accounts_params_factory(self.rng),
         )
 
     def get_program_accounts(self) -> RpcCall:
@@ -366,25 +365,25 @@ class SolanaRpcMethods(SolanaBaseUser):
     def get_recent_performance_samples(self) -> RpcCall:
         return RpcCall(
             method="getRecentPerformanceSamples",
-            params=self._get_recent_performance_samples_params_factory(self.rng.get_rng()),
+            params=self._get_recent_performance_samples_params_factory(self.rng),
         )
 
     def get_recent_prioritization_fees(self) -> RpcCall:
         return RpcCall(
             method="getRecentPrioritizationFees",
-            params=self._get_recent_prioritization_fees_params_factory(self.rng.get_rng()),
+            params=self._get_recent_prioritization_fees_params_factory(self.rng),
         )
 
     def get_signature_statuses(self) -> RpcCall:
         return RpcCall(
             method="getSignatureStatuses",
-            params=self._get_signature_statuses_params_factory(self.rng.get_rng()),
+            params=self._get_signature_statuses_params_factory(self.rng),
         )
 
     def get_signatures_for_address(self) -> RpcCall:
         return RpcCall(
             method="getSignaturesForAddress",
-            params=self._get_signatures_for_address_params_factory(self.rng.get_rng()),
+            params=self._get_signatures_for_address_params_factory(self.rng),
         )
 
     @staticmethod
@@ -402,13 +401,13 @@ class SolanaRpcMethods(SolanaBaseUser):
     def get_slot_leaders(self) -> RpcCall:
         return RpcCall(
             method="getSlotLeaders",
-            params=self._get_slot_leaders_params_factory(self.rng.get_rng()),
+            params=self._get_slot_leaders_params_factory(self.rng),
         )
 
     def get_stake_activation(self) -> RpcCall:
         return RpcCall(
             method="getStakeActivation",
-            params=self._get_stake_activation_params_factory(self.rng.get_rng()),
+            params=self._get_stake_activation_params_factory(self.rng),
         )
 
     @staticmethod
@@ -426,37 +425,37 @@ class SolanaRpcMethods(SolanaBaseUser):
     def get_token_account_balance(self) -> RpcCall:
         return RpcCall(
             method="getTokenAccountBalance",
-            params=self._random_token_account_params_factory(self.rng.get_rng()),
+            params=self._random_token_account_params_factory(self.rng),
         )
 
     def get_token_accounts_by_delegate(self) -> RpcCall:
         return RpcCall(
             method="getTokenAccountsByDelegate",
-            params=self._get_token_accounts_by_delegate_params_factory(self.rng.get_rng()),
+            params=self._get_token_accounts_by_delegate_params_factory(self.rng),
         )
 
     def get_token_accounts_by_owner(self) -> RpcCall:
         return RpcCall(
             method="getTokenAccountsByOwner",
-            params=self._get_token_accounts_by_owner_params_factory(self.rng.get_rng()),
+            params=self._get_token_accounts_by_owner_params_factory(self.rng),
         )
 
     def get_token_largest_accounts(self) -> RpcCall:
         return RpcCall(
             method="getTokenLargestAccounts",
-            params=self._token_mint_pubkey_params_factory(self.rng.get_rng()),
+            params=self._token_mint_pubkey_params_factory(self.rng),
         )
 
     def get_token_supply(self) -> RpcCall:
         return RpcCall(
             method="getTokenSupply",
-            params=self._token_mint_pubkey_params_factory(self.rng.get_rng()),
+            params=self._token_mint_pubkey_params_factory(self.rng),
         )
 
     def get_transaction(self) -> RpcCall:
         return RpcCall(
             method="getTransaction",
-            params=self._get_transaction_params_factory(self.rng.get_rng()),
+            params=self._get_transaction_params_factory(self.rng),
         )
 
     @staticmethod
@@ -480,7 +479,7 @@ class SolanaRpcMethods(SolanaBaseUser):
     def is_blockhash_valid(self) -> RpcCall:
         return RpcCall(
             method="isBlockhashValid",
-            params=self._is_blockhash_valid_params_factory(self.rng.get_rng()),
+            params=self._is_blockhash_valid_params_factory(self.rng),
         )
 
     @staticmethod
@@ -492,7 +491,7 @@ class SolanaRpcMethods(SolanaBaseUser):
     def simulate_transaction(self) -> RpcCall:
         return RpcCall(
             method="simulateTransaction",
-            params=self._simulate_transaction_params_factory(self.rng.get_rng()),
+            params=self._simulate_transaction_params_factory(self.rng),
         )
 
 

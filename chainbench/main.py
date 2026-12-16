@@ -24,6 +24,7 @@ from chainbench.util.cli import (
 )
 from chainbench.util.monitor import monitors
 from chainbench.util.notify import NoopNotifier, Notifier
+from chainbench.util.rng import DEFAULT_SEED
 
 # Default values for arguments
 MASTER_HOST = "127.0.0.1"
@@ -221,6 +222,14 @@ def validate_profile_path(ctx: Context, param: Parameter, value: str) -> str:
 )
 @click.option("--start-block", default=None, help="Start block for test data", type=int)
 @click.option("--end-block", default=None, help="End block for test data", type=int)
+@click.option(
+    "--seed",
+    default=DEFAULT_SEED,
+    show_default=True,
+    type=int,
+    help="Seed for randomly selecting test data and request parameters. Runs with the same seed, user count and "
+    "worker count pick the same test data and send the same parameters; use a different seed to vary them.",
+)
 @click.pass_context
 def start(
     ctx: Context,
@@ -257,6 +266,7 @@ def start(
     ref_url: str | None = None,
     start_block: int | None = None,
     end_block: int | None = None,
+    seed: int = DEFAULT_SEED,
 ) -> None:
     if start_block is not None or end_block is not None:
         if start_block is None or end_block is None:
@@ -355,6 +365,8 @@ def start(
         )
         sys.exit(1)
 
+    click.echo(f"Seed: {seed}")
+
     custom_exclude_tags: list[str] = []
     if exclude_tags:
         for tag in exclude_tags:
@@ -403,6 +415,7 @@ def start(
         ref_url=ref_url,
         start_block=start_block,
         end_block=end_block,
+        seed=seed,
     )
     # Start the Locust master
     master_command = locust_options.get_master_command()
