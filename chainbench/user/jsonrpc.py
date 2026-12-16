@@ -65,6 +65,8 @@ class JrpcHttpUser(HttpUser):
             response.failure(f"Response for {name} is not a JSON-RPC")
             return
 
+        # An error whose code is in rpc_error_code_exclusions is an expected answer, e.g. a skipped slot on Solana
+        has_excluded_error = False
         if "error" in data:
             response_js: list | dict = response.json()
             if isinstance(response_js, dict):
@@ -72,20 +74,24 @@ class JrpcHttpUser(HttpUser):
             if isinstance(response_js, list):
                 for response_js_item in response_js:
                     if "error" in response_js_item:
-                        if "code" in response_js_item["error"]:
+                        error = response_js_item["error"]
+                        if isinstance(error, dict) and "code" in error:
+                            if error["code"] in self.rpc_error_code_exclusions:
+                                self.logger.debug(f"Response for {name} has an excluded JSON-RPC error: {error}")
+                                has_excluded_error = True
+                                continue
                             self.logger.error(f"Response for {name} has a JSON-RPC error: {response.text}")
-                            if response_js_item["error"]["code"] not in self.rpc_error_code_exclusions:
-                                response.failure(
-                                    f"Response for {name} has a JSON-RPC error {response_js_item['error']['code']} - "
-                                    f"{response_js_item['error']['message']}"
-                                )
-                                return
+                            response.failure(
+                                f"Response for {name} has a JSON-RPC error {error['code']} - {error.get('message')}"
+                            )
+                            return
                         response.failure("Unspecified JSON-RPC error")
                         self.logger.error(f"Unspecified JSON-RPC error: {response.text}")
                         return
             # TODO: handle multiple errors in batch response properly
 
-        if "result" not in data:
+        # An excluded error has no result, so a response made only of excluded errors has none either
+        if "result" not in data and not has_excluded_error:
             response.failure(f"Response for {name} call has no result")
             self.logger.error(f"Response for {name} call has no result: {response.text}")
 
