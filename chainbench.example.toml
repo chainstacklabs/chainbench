@@ -1,12 +1,12 @@
 # Example chainbench config file. Use it with: chainbench start --config chainbench.example.toml
 # Each table is named after a command. Keys are the command's long option names (see `chainbench start --help`).
-# Options given on the command line take precedence over values in this file; flags set here can be
-# turned off with their --no- form, e.g. --no-headless.
+# Options given on the command line, then environment variables such as CHAINBENCH_TARGET, take precedence over
+# values in this file; flags set here can be turned off with their --no- form, e.g. --no-headless.
 # Relative paths are resolved against this file's directory.
 
 [start]
 profile = "evm.light"
-target = "https://node-url"
+target = "https://node-url"  # if the URL holds an access key, set CHAINBENCH_TARGET instead of writing it here
 users = 50
 spawn-rate = 10
 workers = 2

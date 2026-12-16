@@ -17,6 +17,7 @@ from chainbench.test_data.blockchain import BlockNotFoundError, InvalidBlockErro
 from chainbench.test_data.evm import ChainId
 from chainbench.test_data.file import TestDataFile, TestDataFileError
 from chainbench.user.common import all_methods
+from chainbench.util.redact import mask_url
 from chainbench.util.rng import (
     DEFAULT_SEED,
     derive_seed,
@@ -84,6 +85,7 @@ def cli_custom_arguments(parser: LocustArgumentParser):
         "--ref-url",
         type=str,
         default=None,
+        env_var="CHAINBENCH_REF_URL",
         help="Reference node url used for fetching test data before test starts. If empty, defaults to target url.",
         include_in_web_ui=True,
     )
@@ -487,9 +489,8 @@ def on_init(environment: Environment, **_kwargs):
     # It will be called for any runner (master, worker, local)
     logger.debug("init.add_listener: Init is started")
     logger.debug("init.add_listener: Environment: %s", environment.runner)
-    logger.debug("init.add_listener: Host: %s", environment.host)
-
-    host_under_test: str = environment.host or "Default host"
+    host_under_test: str = mask_url(environment.host) if environment.host else "Default host"
+    logger.debug("init.add_listener: Host: %s", host_under_test)
 
     seed = set_run_seed(getattr(environment.parsed_options, "seed", None))
     logger.info("Seed: %s", seed)

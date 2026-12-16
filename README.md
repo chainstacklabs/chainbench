@@ -118,7 +118,7 @@ This will run a load test with a general BSC profile.
 - `-r`, `--spawn-rate`: Sets the spawn rate of users per second.
 - `-w`, `--workers`: Sets the number of worker threads to use for the benchmark.
 - `-t`, `--test-time`: Sets the duration of the test to run.
-- `--target`: Specifies the target blockchain node URL that the benchmark will connect to.
+- `--target`: Specifies the target blockchain node URL that the benchmark will connect to. Can also be set with the `CHAINBENCH_TARGET` environment variable, see [Access Tokens in URLs](#access-tokens-in-urls).
 - `--headless`: Runs the benchmark in headless mode, meaning that no graphical user interface (GUI) will be displayed during the test. This is useful for running the test on a remote server or when the GUI is not needed.
 - `--autoquit`: Tells the Chainbench tool to automatically quit after the test has finished. This is useful for running the benchmark in an automated environment where manual intervention is not desired.
 - `--help`: Displays the help message.
@@ -127,7 +127,7 @@ This will run a load test with a general BSC profile.
 - `--use-latest-blocks`: Use latest blocks for test data generation and runs a background process to update the test data with latest blocks.
 - `--size`: Specifies the test data size. Available values are XS, S, M, L, XL. Default is S.
 - `--batch`: Runs the test using batch requests. This will send multiple requests in a single batch request. The number of requests in a batch can be specified using the `--batch-size` flag. Default batch size is 10.
-- `--ref-url`: Specifies the reference blockchain node URL that will be used to fetch test data from before the benchmark starts.
+- `--ref-url`: Specifies the reference blockchain node URL that will be used to fetch test data from before the benchmark starts. Can also be set with the `CHAINBENCH_REF_URL` environment variable.
 - `--start-block`: Starting block number to use when generating test data. Must be used together with `--end-block`.
 - `--end-block`: Ending block number to use when generating test data. Must be greater than `--start-block`. Note: if `--use-latest-blocks` is set, this custom range is ignored.
 - `--seed`: Seed for randomly selecting test data and request parameters. Defaults to 42, so runs over the same block range pick the same test data and parameters unless you set a different seed.
@@ -156,6 +156,7 @@ chainbench start --config chainbench.toml --users 100   # command line options o
 Each table is named after a command (`[start]`, `[discover]`), and keys are the command's long option names. Relative paths
 are resolved against the config file's directory. See [chainbench.example.toml](chainbench.example.toml) for an example.
 
+- Environment variables for options (`CHAINBENCH_TARGET`, `CHAINBENCH_REF_URL`, `CHAINBENCH_PG_PASSWORD`) win over the file, and the command line wins over both.
 - Anything given on the command line wins over the file. That includes choosing what to run: a method, `--profile-path` or `--profile` on the command line replaces whichever of `method`, `profile-path` and `profile` the file sets, e.g. `chainbench start -c chainbench.toml eth_blockNumber` runs the method even if the file sets `profile`.
 - `profile-dir` from the file still applies to a `--profile` given on the command line, and a `-d` given on the command line is where the file's `profile` is looked up. A `-d` on the command line also replaces a `method` or `profile-path` from the file, so it runs the file's `profile` from that directory, or the whole directory.
 - When the command line gives two options that compete, the one that is not used is reported, e.g. `--profile-path` with a method.
@@ -164,6 +165,33 @@ are resolved against the config file's directory. See [chainbench.example.toml](
 - Options that take a comma-separated list are written as one string, e.g. `clients = "geth,erigon"`. Options you can repeat on the command line, like `exclude-tags`, take a TOML list or a comma-separated string.
 - Numbers are accepted for text options and used as text, e.g. `test-time = 60` is the same as `--test-time 60` (60 seconds).
 - The whole file is checked, so a mistake in `[discover]` is reported when running `start` too. Each option can appear once per table (`test-time` and `test_time` are the same option), and `--config` can only be given once.
+
+### Access Tokens in URLs
+Many RPC providers put an access key in the endpoint URL, in the path (`https://host/v3/<key>`), the query string
+(`?apikey=<key>`) or as `user:password@`. Chainbench keeps these out of sight:
+
+- The target URL is printed and logged with the token partially masked, e.g. `https://host/v3/0123****cdef`.
+- After the run, tokens in the target and reference URLs are masked in the result files as well (`report.html`, the
+  CSV files and the logs). If the run is interrupted, this step is skipped.
+- The target URL, reference URL and PG password are passed to the Locust processes in environment variables, so they
+  don't appear in the process list.
+
+A path segment, user name or query value counts as a token when it is at least 16 letters, digits, `-` or `_` and has
+both letters and digits. Values of query parameters named like `apikey` or `token`, and passwords, are always masked.
+
+To keep the URL out of your shell history and config files too, set it in an environment variable rather than on
+the command line. The command line still works and wins over the environment variable:
+
+| Option          | Environment variable      |
+|-----------------|---------------------------|
+| `--target`      | `CHAINBENCH_TARGET` (also the endpoint of `chainbench discover`) |
+| `--ref-url`     | `CHAINBENCH_REF_URL`      |
+| `--pg-password` | `CHAINBENCH_PG_PASSWORD`  |
+
+```shell
+export CHAINBENCH_TARGET="https://nd-123-456-789.p2pify.com/<key>"
+chainbench start --profile evm.light --users 5 --test-time 1m --headless --autoquit
+```
 
 ### Profiles
 Default profiles are located in the [`profile`](chainbench/profile) directory. For a tutorial on how to create custom profiles, please refer to [this document](docs/PROFILE.md).

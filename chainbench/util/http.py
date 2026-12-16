@@ -10,6 +10,8 @@ from geventhttpclient import URL, HTTPClient
 from geventhttpclient.response import HTTPSocketPoolResponse
 from orjson import JSONDecodeError
 
+from chainbench.util.redact import mask_url
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,7 +54,8 @@ class Response(HTTPSocketPoolResponse):
             return data
 
     def check_http_error(self, request_uri: str = "", error_level: HttpErrorLevel = HttpErrorLevel.ClientError) -> None:
-        logger.debug(f"Request: {self.method} {request_uri}")
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(f"Request: {self.method} {mask_url(request_uri)}")
 
         if self.status_code < error_level:
             return
@@ -60,8 +63,8 @@ class Response(HTTPSocketPoolResponse):
         if self.status_code >= error_level:
             logger.info(f"Request failed with {self.status_code} code")
             logger.debug(
-                f"Request to {request_uri} failed with HTTP Error {self.status_code} {self.status_message} code: "
-                f"{self.content}"
+                f"Request to {mask_url(request_uri)} failed with HTTP Error {self.status_code} {self.status_message} "
+                f"code: {self.content}"
             )
             raise HttpStatusError(self.status_code, self.status_message)
 
@@ -174,7 +177,7 @@ class HttpClient:
 
         response = self.post(path=path, data=self._make_body(method, params))
 
-        logger.debug(f"Making call to {self._host} with method {method} and params {params}")
+        logger.debug(f"Making call to {mask_url(str(self._host))} with method {method} and params {params}")
         logger.debug(f"Response: {response.json}")
 
         # check if response is error

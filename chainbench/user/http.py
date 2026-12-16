@@ -6,6 +6,7 @@ from locust.contrib.fasthttp import ResponseContextManager
 
 from chainbench.test_data import TestData
 from chainbench.util.jsonrpc import expand_to_list
+from chainbench.util.redact import mask_url
 from chainbench.util.rng import UserRandom, UserRngAttribute, warn_if_rng_overridden
 
 
@@ -57,14 +58,15 @@ class HttpUser(FastHttpUser):
         return tasks
 
     def check_fatal(self, response: ResponseContextManager) -> None:
+        url = mask_url(str(response.url))
         if response.status_code == 401:
-            self.logger.critical(f"Unauthorized request to {response.url}")
+            self.logger.critical(f"Unauthorized request to {url}")
         elif response.status_code == 404:
-            self.logger.critical(f"Not found: {response.url}")
+            self.logger.critical(f"Not found: {url}")
         elif 500 <= response.status_code <= 599:
-            self.logger.critical(f"Got internal server error when requesting {response.url}")
+            self.logger.critical(f"Got internal server error when requesting {url}")
         elif 300 <= response.status_code <= 399:
-            self.logger.critical(f"Redirect error: {response.url}")
+            self.logger.critical(f"Redirect error: {url}")
 
     def check_http_error(self, response: ResponseContextManager) -> None:
         """Check the response for errors."""
@@ -72,7 +74,8 @@ class HttpUser(FastHttpUser):
             self.logger.error(f"Request failed with {response.status_code} code")
             self.logger.error(f"Request body of failed request: {response.request.body if response.request else ''}")
             self.logger.debug(
-                f"Request to {response.url} failed with HTTP Error {response.status_code} code: {response.text}"
+                f"Request to {mask_url(str(response.url))} failed with HTTP Error {response.status_code} code: "
+                f"{response.text}"
             )
             self.check_fatal(response)
             response.failure(f"Request failed with {response.status_code} code")
