@@ -2,11 +2,12 @@ import logging
 import typing as t
 from argparse import Namespace
 from dataclasses import dataclass
+from random import Random
 
 import orjson as json
 from tenacity import retry, stop_after_attempt
 
-from chainbench.util.rng import RNG, get_rng
+from chainbench.util.rng import default_rng
 
 from ..util.http import JsonRpcError
 from .blockchain import (
@@ -48,7 +49,7 @@ class SolanaBlock(EvmBlock):
             for account in tx["transaction"]["accountKeys"]:
                 if account["pubkey"] != "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA":
                     append_if_not_none(accounts, account["pubkey"])
-        return cls(slot, block_hash, txs, tx_hashes, list(accounts), block_height)
+        return cls(slot, block_hash, txs, tx_hashes, sorted(accounts), block_height)
 
 
 class SolanaTestData(TestData[SolanaBlock]):
@@ -125,45 +126,38 @@ class SolanaTestData(TestData[SolanaBlock]):
             self.end_block_number = latest_block_number
         return self.data.block_range
 
-    def get_random_block_hash(self, rng: RNG | None = None) -> BlockHash:
-        if rng is None:
-            rng = get_rng()
+    def get_random_block_hash(self, rng: Random | None = None) -> BlockHash:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).block_hash
 
-    def get_random_block_height(self, rng: RNG | None = None) -> BlockNumber:
-        if rng is None:
-            rng = get_rng()
+    def get_random_block_height(self, rng: Random | None = None) -> BlockNumber:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).block_height
 
-    def get_random_tx_hash(self, rng: RNG | None = None) -> TxHash:
-        if rng is None:
-            rng = get_rng()
+    def get_random_tx_hash(self, rng: Random | None = None) -> TxHash:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).get_random_tx_hash(rng)
 
-    def get_random_tx(self, rng: RNG | None = None) -> Tx:
-        if rng is None:
-            rng = get_rng()
+    def get_random_tx(self, rng: Random | None = None) -> Tx:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).get_random_tx(rng)
 
-    def get_random_block_range(self, n: int, rng: RNG | None = None) -> BlockRange:
-        if rng is None:
-            rng = get_rng()
+    def get_random_block_range(self, n: int, rng: Random | None = None) -> BlockRange:
+        rng = rng if rng is not None else default_rng()
         if n >= (self.end_block_number - self.start_block_number):
-            end = rng.random.randint(self.end_block_number - n, self.end_block_number)
+            end = rng.randint(self.end_block_number - n, self.end_block_number)
             return BlockRange(end - n, end)
         else:
-            start = rng.random.randint(self.start_block_number, self.end_block_number - n)
+            start = rng.randint(self.start_block_number, self.end_block_number - n)
             return BlockRange(start, start + n)
 
-    def get_random_account(self, rng: RNG | None = None) -> Account:
-        if rng is None:
-            rng = get_rng()
+    def get_random_account(self, rng: Random | None = None) -> Account:
+        rng = rng if rng is not None else default_rng()
         return self.get_random_block(rng).get_random_account(rng)
 
     @staticmethod
-    def get_random_token_address(rng: RNG | None = None) -> Account:
-        if rng is None:
-            rng = get_rng()
+    def get_random_token_address(rng: Random | None = None) -> Account:
+        rng = rng if rng is not None else default_rng()
         token_addresses = [
             "z3dn17yLaGMKffVogeFHQ9zWVcXgqgf3PQnDsNs2g6M",  # Oxygen Protocol
             "2cZv8HrgcWSvC6n1uEiS48cEQGb1d3fiowP2rpa4wBL9",  # ACF Game
@@ -175,12 +169,11 @@ class SolanaTestData(TestData[SolanaBlock]):
             "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",  # Bonk
             "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3",  # Pyth
         ]
-        return rng.random.choice(token_addresses)
+        return rng.choice(token_addresses)
 
     @staticmethod
-    def get_random_token_account(rng: RNG | None = None) -> Account:
-        if rng is None:
-            rng = get_rng()
+    def get_random_token_account(rng: Random | None = None) -> Account:
+        rng = rng if rng is not None else default_rng()
         token_accounts = [
             "CF34PLYZfTMteS2mR3VzxsHjk6VXfCTnAcnwaEGJrknt",
             "97DxJzDxY71ofivxpNuNyKYcZy824zJWAXYemM5Md4Dt",
@@ -364,4 +357,4 @@ class SolanaTestData(TestData[SolanaBlock]):
             "HwyjTsHYceVsnhH3Suda9VSqtXftuN9wwjt4aUEx6C3T",
         ]
 
-        return rng.random.choice(token_accounts)
+        return rng.choice(token_accounts)

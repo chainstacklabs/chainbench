@@ -10,6 +10,7 @@ from orjson import JSONDecodeError
 from websocket import WebSocket, WebSocketConnectionClosedException, create_connection
 
 from chainbench.util.jsonrpc import RpcCall
+from chainbench.util.rng import UserRandom, UserRngAttribute, warn_if_rng_overridden
 
 
 class WSSubscription:
@@ -45,6 +46,8 @@ class WssJrpcUser(User):
     abstract = True
     logger = logging.getLogger(__name__)
 
+    # This user's random number generator, set in __init__ (see chainbench/util/rng.py)
+    rng = UserRngAttribute()
     # To be populated by subclass
     subscriptions: list[WSSubscription] = []
     subscription_ids_to_index: dict[str | int, int] = {}
@@ -55,6 +58,8 @@ class WssJrpcUser(User):
         self._ws_greenlet: Greenlet | None = None
         self._requests: dict[int, WSRequest] = {}
         self._running: bool = False
+        warn_if_rng_overridden(type(self))
+        self.rng = UserRandom.for_new_user(self)
 
     def get_subscription(self, subscription_id: str | int):
         return self.subscriptions[self.subscription_ids_to_index[subscription_id]]

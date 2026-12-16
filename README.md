@@ -130,6 +130,7 @@ This will run a load test with a general BSC profile.
 - `--ref-url`: Specifies the reference blockchain node URL that will be used to fetch test data from before the benchmark starts.
 - `--start-block`: Starting block number to use when generating test data. Must be used together with `--end-block`.
 - `--end-block`: Ending block number to use when generating test data. Must be greater than `--start-block`. Note: if `--use-latest-blocks` is set, this custom range is ignored.
+- `--seed`: Seed for randomly selecting test data and request parameters. Defaults to 42, so runs over the same block range pick the same test data and parameters unless you set a different seed.
 
 You may also run `chainbench start --help` for the full list of parameters and flags.
 
@@ -203,6 +204,37 @@ chainbench start --profile evm.light --users 50 --workers 2 --test-time 1h --tar
 
 With test data size S and `--use-latest-blocks` flag, the tool will generate test data using the latest 100 blocks.
 Chainbench will keep the test data up to date by running a background process that will update the test data with latest blocks.
+
+### Random Seed
+Every simulated user picks its request parameters (accounts, transactions, blocks, block ranges) and its next task from
+its own random number generator. Each generator is seeded from the run seed, the worker's position in the order Locust
+hands out users, and the order in which the user was spawned, so different users and workers send different parameters
+instead of repeating each other's requests.
+
+The run seed defaults to 42 and is printed at the start of every run. Two runs with the same profile, seed, number of
+users and number of workers, over the same block range, select the same test data blocks and give each user the same
+sequence of tasks and parameters, which keeps results comparable, for example when benchmarking two nodes. Use `--seed`
+with another number to vary them:
+```shell
+chainbench start --profile evm.light --users 50 --workers 2 --target https://node-url --headless --autoquit --seed 7
+```
+The seed reproduces the random choices, not the blockchain data they are made from. Things that still change the
+selection between runs:
+- By default, test data blocks are chosen from a range that ends at the chain head, so a chain that has advanced gives
+  different blocks. On EVM chains, pin the range with `--start-block` and `--end-block` to keep the blocks fixed. On
+  Solana the range also starts at the node's oldest available block. With `--use-latest-blocks`, the test data follows
+  the chain head.
+- When fetching a block fails, it is retried with a newly drawn block, so a run with fetch errors can end up with
+  different blocks.
+- How many requests each user sends depends on test duration and response times: longer runs, or runs against a faster
+  node, send more of each sequence.
+- Load shapes that remove users during the test, such as spikes, don't replay exactly: which users Locust stops is not
+  repeatable.
+- The worker that serves a replayed user can differ between runs. Users are handed out in the order Locust sorts
+  workers by id, and worker ids contain a random part, so the same users may show up in a different `worker_N.log` file.
+- Task choice is seeded for Locust's standard task sets. Custom profiles using `MarkovTaskSet` still pick their next
+  task with Python's global random module.
+- JSON-RPC request ids are still random, so raw request bodies differ between runs even when the parameters match.
 
 ### Monitors
 Monitors are separate processes that run during the test to collect or process some additional data and metrics relevant to the test.
