@@ -37,6 +37,7 @@ from chainbench.util.config import (
 from chainbench.util.event import TEST_DATA_EXIT_CODE
 from chainbench.util.monitor import monitors
 from chainbench.util.notify import NoopNotifier, Notifier
+from chainbench.util.redact import mask_url, mask_urls_in_files
 from chainbench.util.rng import DEFAULT_SEED
 
 # Default values for arguments
@@ -49,6 +50,7 @@ SPAWN_RATE = 10
 LOG_LEVEL = "INFO"
 DEFAULT_PROFILE = "ethereum.general"
 NOTIFY_URL_TEMPLATE = "https://ntfy.sh/{topic}"
+TARGET_ENV_VAR = "CHAINBENCH_TARGET"
 
 
 @click.group(
@@ -144,6 +146,18 @@ def resolve_profile_selection(
     return None
 
 
+def mask_tokens_in_results(results_path: Path, master: subprocess.Popen, urls: list[str | None]) -> None:
+    """Mask access tokens of the target and reference URLs in the reports and logs the run wrote."""
+    if master.poll() is None:
+        click.echo(
+            "WARNING: Locust is still running, so reports it writes from now on may show the target URL unmasked.",
+            err=True,
+        )
+    changed = mask_urls_in_files(results_path, urls)
+    if changed:
+        click.echo(f"Masked access tokens in {len(changed)} result file(s)")
+
+
 @cli.command(
     cls=ConfigCommand,
     help="Start a load test on the specified method. "
@@ -212,7 +226,14 @@ def resolve_profile_selection(
 )
 @click.option("--headless/--no-headless", is_flag=True, help="Run in headless mode")
 @click.option("--autoquit/--no-autoquit", is_flag=True, help="Auto quit after test")
-@click.option("--target", default=None, type=OptionalStr(), help="Endpoint to test")
+@click.option(
+    "--target",
+    default=None,
+    type=OptionalStr(),
+    envvar=TARGET_ENV_VAR,
+    show_envvar=True,
+    help="Endpoint to test",
+)
 @click.option("--run-id", default=None, type=OptionalStr(), help="ID of the test")
 @click.option("--notify", default=None, type=OptionalStr(), help="Notify when test is finished")
 @click.option(
@@ -258,13 +279,22 @@ def resolve_profile_selection(
     show_default=True,
 )
 @click.option("--pg-username", default="postgres", help="PG username", show_default=True)
-@click.option("--pg-password", default=None, type=OptionalStr(), help="PG password")
+@click.option(
+    "--pg-password",
+    default=None,
+    type=OptionalStr(),
+    envvar="CHAINBENCH_PG_PASSWORD",
+    show_envvar=True,
+    help="PG password",
+)
 @click.option("--use-latest-blocks/--no-use-latest-blocks", is_flag=True, help="Uses latest blocks for test data")
 @click.option("--size", default=None, type=OptionalStr(), help="Set the size of the test data. e.g. --size S")
 @click.option(
     "--ref-url",
     default=None,
     type=OptionalStr(),
+    envvar="CHAINBENCH_REF_URL",
+    show_envvar=True,
     help="Reference Node URL for retrieving test data before test starts. If not specified, target url is used.",
 )
 @click.option("--start-block", default=None, help="Start block for test data", type=OptionalInt())
@@ -404,8 +434,8 @@ def start(
 
     if target is None:
         click.echo(
-            "Target is required. If running in Web UI mode you may change it later "
-            "but it is needed to initialize test data."
+            f"Target is required: use --target or set {TARGET_ENV_VAR}. "
+            "If running in Web UI mode you may change it later but it is needed to initialize test data."
         )
         sys.exit(1)
 
@@ -452,7 +482,7 @@ def start(
         if not headless:
             enable_class_picker = True
 
-    click.echo(f"Testing target endpoint: {target}")
+    click.echo(f"Testing target endpoint: {mask_url(target)}")
 
     if method:
         if headless:
@@ -545,13 +575,15 @@ def start(
     else:
         click.echo("Starting master")
 
-    master_process = subprocess.Popen(master_args)
+    # The target, reference URL and PG password reach Locust through the environment, not the process list
+    locust_env = locust_options.get_env()
+    master_process = subprocess.Popen(master_args, env=locust_env)
     ctx.obj.master = master_process
 
     # Start the Locust workers
     for worker_id in range(workers):
         worker_args = locust_options.get_worker_command(worker_id=worker_id)
-        worker_process = subprocess.Popen(worker_args)
+        worker_process = subprocess.Popen(worker_args, env=locust_env)
         ctx.obj.workers.append(worker_process)
         click.echo(f"Starting worker {worker_id + 1}")
     if headless:
@@ -588,6 +620,7 @@ def start(
             p.terminate()
         ctx.obj.notifier.notify(title="Test failed", message=f"Test data could not be prepared for {profile}")
         click.echo("Test data could not be prepared, see the output above.", err=True)
+        mask_tokens_in_results(results_path, ctx.obj.master, [target, ref_url])
         sys.exit(TEST_DATA_EXIT_CODE)
 
     for process in ctx.obj.monitors:
@@ -598,6 +631,7 @@ def start(
         click.echo("Quitting...")
         ctx.obj.master.terminate()
 
+    mask_tokens_in_results(results_path, ctx.obj.master, [target, ref_url])
     ctx.obj.notifier.notify(title="Test finished", message=f"Test finished for {profile}", tags=["tada"])
 
 
@@ -627,7 +661,7 @@ def validate_clients(ctx: Context, param: Parameter, value: str) -> list[str]:
     "Example usage:\n"
     "chainbench discover https://eth-rpc-endpoint --clients geth,erigon",
 )
-@click.argument("endpoint", default=None)
+@click.argument("endpoint", default=None, envvar=TARGET_ENV_VAR)
 @config_option
 @click.option(
     "--clients",
@@ -645,7 +679,7 @@ def validate_clients(ctx: Context, param: Parameter, value: str) -> list[str]:
 )
 def discover(endpoint: str | None, clients: list[str], output: Path | None) -> None:
     if not endpoint:
-        click.echo("Target endpoint is required.")
+        click.echo(f"Target endpoint is required: give it as an argument or set {TARGET_ENV_VAR}.")
         sys.exit(1)
 
     if output is not None:

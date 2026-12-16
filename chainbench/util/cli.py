@@ -1,4 +1,6 @@
+import os
 import subprocess
+import typing as t
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +14,12 @@ from chainbench.util.http import (
     JsonRpcError,
 )
 from chainbench.util.notify import NoopNotifier, Notifier
+
+# Environment variables Locust reads for --host, chainbench's Locust plugin for --ref-url, and locust-plugins for
+# --pgpassword
+LOCUST_HOST_ENV_VAR = "LOCUST_HOST"
+REF_URL_ENV_VAR = "CHAINBENCH_REF_URL"
+PG_PASSWORD_ENV_VAR = "PGPASSWORD"
 
 
 def get_base_path(src_path: str | Path) -> Path:
@@ -71,13 +79,12 @@ def get_timescale_args(
     pg_host: str | None,
     pg_port: int | None,
     pg_username: str | None,
-    pg_password: str | None,
 ) -> list[str]:
+    # The password is passed in the PGPASSWORD environment variable, see LocustOptions.get_env
     return [
         "--timescale",
         f"--pghost={pg_host}",
         f"--pgport={pg_port}",
-        f"--pgpassword={pg_password}",
         f"--pguser={pg_username}",
     ]
 
@@ -212,16 +219,13 @@ class LocustOptions:
     def get_extra_options(self) -> list[str]:
         command: list[str] = []
         if self.timescale:
-            command += get_timescale_args(self.pg_host, self.pg_port, self.pg_username, self.pg_password)
+            command += get_timescale_args(self.pg_host, self.pg_port, self.pg_username)
             if self.override_plan_name is not None:
                 command += ["--override-plan-name", self.override_plan_name]
             from importlib import metadata
 
             command += ["--test-version", f"chainbench-{metadata.version('chainbench')}"]
             command += ["--description", f"{get_url_domain(self.target)} [{get_target_client_version(self.target)}]"]
-
-        if self.target is not None:
-            command += ["--host", self.target]
 
         if self.headless:
             command.append("--headless")
@@ -246,12 +250,24 @@ class LocustOptions:
         if self.batch_size is not None:
             command += ["--batch-size", str(self.batch_size)]
 
-        if self.ref_url is not None:
-            command += ["--ref-url", self.ref_url]
-
         if self.seed is not None:
             command += ["--seed", str(self.seed)]
         return command
+
+    def get_env(self, base: t.Mapping[str, str] | None = None) -> dict[str, str]:
+        """Environment for the Locust master and workers: ``base`` (default: this process's environment) with the
+        options that may hold a secret. Passed this way, the target URL, reference URL and PG password do not show
+        in the process list, as command line arguments do."""
+        env = dict(os.environ if base is None else base)
+        # Unset when not given, so a value left in the environment is not used by mistake
+        for name, value in ((LOCUST_HOST_ENV_VAR, self.target), (REF_URL_ENV_VAR, self.ref_url)):
+            if value is None:
+                env.pop(name, None)
+            else:
+                env[name] = value
+        if self.timescale and self.pg_password is not None:
+            env[PG_PASSWORD_ENV_VAR] = self.pg_password
+        return env
 
 
 @dataclass
