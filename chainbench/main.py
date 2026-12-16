@@ -1,7 +1,9 @@
 import os
 import shlex
+import stat
 import subprocess
 import sys
+import tempfile
 from multiprocessing import Process
 from pathlib import Path
 
@@ -505,26 +507,89 @@ def validate_clients(ctx: Context, param: Parameter, value: str) -> list[str]:
     help="List of methods used to test the endpoint will "
     "be based on the clients specified here, default to eth. e.g. --clients eth,bsc.\n",
 )
-def discover(endpoint: str | None, clients: list[str]) -> None:
+@click.option(
+    "-o",
+    "--output",
+    default=None,
+    type=click.Path(dir_okay=False, file_okay=True, writable=True, path_type=Path),
+    help="Also write the results to this file. The format follows the extension: .json or .csv.",
+)
+def discover(endpoint: str | None, clients: list[str], output: Path | None) -> None:
     if not endpoint:
         click.echo("Target endpoint is required.")
         sys.exit(1)
 
-    from chainbench.tools.discovery.rpc import RpcDiscovery
+    if output is not None:
+        if output.suffix.lower() not in (".json", ".csv"):
+            raise click.BadParameter("Output file must end in .json or .csv", param_hint="--output")
+        # fail before sending any requests if the file cannot be written; the results are written to a
+        # temporary file next to the file (or the symlink's target) and moved into place, so check that directory
+        target = Path(os.path.realpath(output))
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryFile(dir=target.parent):
+                pass
+        except OSError as e:
+            raise click.BadParameter(f"Cannot write to {output}: {e}", param_hint="--output")
+        if target.exists() and not os.access(target, os.W_OK):
+            raise click.BadParameter(f"Cannot write to {output}: permission denied", param_hint="--output")
+        if target.exists() and hasattr(os, "getuid"):
+            # in a sticky directory such as /tmp only the file's or the directory's owner may replace the file
+            dir_stat, file_stat = target.parent.stat(), target.stat()
+            if dir_stat.st_mode & stat.S_ISVTX and os.getuid() not in (0, file_stat.st_uid, dir_stat.st_uid):
+                raise click.BadParameter(
+                    f"Cannot replace {output}: it belongs to another user in a sticky directory", param_hint="--output"
+                )
+
+    from chainbench.tools.discovery.rpc import (
+        ArchiveCheckResult,
+        DiscoveryResult,
+        RpcDiscovery,
+        endpoint_host,
+        exception_message,
+        write_discovery_results,
+    )
 
     rpc_discovery = RpcDiscovery(endpoint, clients)
-    click.echo(f"Please wait, discovering methods available on {endpoint}...")
+    click.echo(f"Please wait, discovering methods available on {endpoint_host(endpoint)}...")
 
-    def get_discovery_result(method: str) -> None:
-        result = rpc_discovery.discover_method(method)
-        click.echo(result.to_string())
+    archive: ArchiveCheckResult | None = None
+    if "eth_getBalance" in rpc_discovery.methods:
+        archive = rpc_discovery.check_archive()
+        click.echo(archive.to_string())
+    click.echo("----- Methods -----")
 
-    pool = gevent.pool.Pool(20)
-    for method in rpc_discovery.methods:
-        pool.spawn(get_discovery_result, method)
+    methods = list(rpc_discovery.methods)
+    results: list[DiscoveryResult] = []
+    # Requests run concurrently and finish in any order; print each result once those of the methods listed before it
+    # are in, so the output keeps the order of the method list
+    finished: dict[int, DiscoveryResult] = {}
+
+    def get_discovery_result(index: int, method: str) -> None:
+        try:
+            result = rpc_discovery.discover_method(method)
+        except Exception as e:  # e.g. still rate limited after retrying: report it rather than drop the method
+            result = DiscoveryResult(method, None, f"Request failed: {exception_message(e)}", request_failed=True)
+        finished[index] = result
+        while len(results) in finished:
+            ready = finished.pop(len(results))
+            results.append(ready)
+            click.echo(ready.to_string())
+
+    pool = gevent.pool.Pool(RpcDiscovery.CONCURRENCY)
+    for index, method in enumerate(methods):
+        pool.spawn(get_discovery_result, index, method)
 
     pool.join()
     rpc_discovery.http.close()
+
+    if output is not None:
+        write_discovery_results(output, endpoint, archive, results)
+        click.echo(f"Results saved to {output}")
+
+    if results and all(r.request_failed for r in results):
+        click.echo("No method could be checked: every request failed.", err=True)
+        sys.exit(1)
 
 
 @cli.group(name="list", help="Lists values of the given type.")
