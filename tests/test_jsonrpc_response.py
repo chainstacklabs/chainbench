@@ -131,6 +131,26 @@ class CheckJsonRpcBatchResponseTests(unittest.TestCase):
             check_batch([result(request_id=0), result(request_id=2)]), ["Response for Batch has missing responses"]
         )
 
+    def test_duplicate_response_is_reported(self) -> None:
+        body = [result(request_id=2), result(None, request_id=0), result(request_id=1), result(request_id=2)]
+
+        self.assertEqual(check_batch(body), ["Response for Batch has duplicate responses"])
+
+    def test_null_result_in_any_order_is_accepted(self) -> None:
+        body = [result(request_id=2), result(None, request_id=0), result(request_id=1)]
+
+        self.assertEqual(check_batch(body), [])
+
+    def test_response_with_an_id_that_was_not_sent_is_reported(self) -> None:
+        body = [result(request_id=i) for i in (0, 1, 2, 7)]
+
+        self.assertEqual(check_batch(body), ["Response for Batch has responses with unexpected ids"])
+
+    def test_duplicate_in_place_of_a_missing_response_reports_both(self) -> None:
+        body = [result(request_id=0), result(request_id=1), result(request_id=1)]
+
+        self.assertEqual(check_batch(body), ["Response for Batch has missing responses; duplicate responses"])
+
     def test_item_without_result_or_error_is_reported(self) -> None:
         body = [result(request_id=0), {"jsonrpc": "2.0", "id": 1}, result(request_id=2)]
 

@@ -108,7 +108,7 @@ class JrpcHttpUser(HttpUser):
     def check_json_rpc_batch_response(
         self, response: ResponseContextManager, name: str, expected_ids: t.Collection[int] | None = None
     ) -> None:
-        """Check every item of a batch response, and that there is one for each id in ``expected_ids``.
+        """Check every item of a batch response, and that there is exactly one for each id in ``expected_ids``.
 
         The failure message names the kinds of problems and the distinct error codes, and the log gives the counts:
         Locust groups failures by message, so counts in the message would add a row for every combination of them.
@@ -138,13 +138,13 @@ class JrpcHttpUser(HttpUser):
 
         error_codes: Counter[t.Any] = Counter()
         unspecified_errors = not_json_rpc = without_result = 0
-        ids: set[int | str] = set()
+        ids: Counter[int | str] = Counter()
         for item in items:
             if not isinstance(item, dict) or "jsonrpc" not in item:
                 not_json_rpc += 1
                 continue
             if isinstance(item.get("id"), (int, str)):
-                ids.add(item["id"])
+                ids[item["id"]] += 1
             if "error" in item:
                 error = item["error"]
                 if self._is_excluded_error(error):
@@ -155,7 +155,16 @@ class JrpcHttpUser(HttpUser):
                     unspecified_errors += 1
             elif "result" not in item:
                 without_result += 1
-        missing = len(set(expected_ids).difference(ids)) if expected_ids is not None else 0
+        missing = duplicates = unexpected = 0
+        if expected_ids is not None:
+            expected: Counter[int | str] = Counter(expected_ids)
+            missing = sum((expected - ids).values())
+            # Replies beyond one per call: a second reply to a call, or a reply with an id that was never sent
+            for request_id, count in (ids - expected).items():
+                if request_id in expected:
+                    duplicates += count
+                else:
+                    unexpected += count
 
         counts: list[str] = []
         if error_codes:
@@ -166,6 +175,8 @@ class JrpcHttpUser(HttpUser):
             (not_json_rpc, "items that are not JSON-RPC"),
             (without_result, "calls without a result"),
             (missing, "missing responses"),
+            (duplicates, "duplicate responses"),
+            (unexpected, "responses with unexpected ids"),
         ):
             if count:
                 problems.append(problem)
