@@ -133,6 +133,7 @@ This will run a load test with a general BSC profile.
 - `--seed`: Seed for randomly selecting test data and request parameters. Defaults to 42, so runs over the same block range pick the same test data and parameters unless you set a different seed.
 - `--save-test-data`: Saves the test data used by the run to a file so it can be reused later with `--test-data-file`.
 - `--test-data-file`: Loads test data from a file saved with `--save-test-data` instead of fetching it from the node.
+- `--max-fail-ratio`, `--max-p95`, `--max-p99`, `--min-rps`: Pass/fail thresholds for the run. See [Thresholds and Exit Codes](#thresholds-and-exit-codes).
 
 You may also run `chainbench start --help` for the full list of parameters and flags.
 
@@ -287,6 +288,37 @@ Test data files store every block with its full list of transactions, so they gr
 guide for Ethereum mainnet, a block takes 100–200 KB, which makes an M file 100–200 MB and an L file 1–2 GB. Loading a
 file takes about five times its size in memory on the master, which reads it. Workers receive the blocks from the master
 and only hold the blocks themselves.
+
+### Thresholds and Exit Codes
+By default `chainbench start` exits with code 0 however the run went. To let a CI job or scheduler tell a good run from a
+bad one, set one or more thresholds. They are checked against all requests of the run when it ends:
+
+| Option | The run fails if | Example |
+| ------ | ---------------- | ------- |
+| `--max-fail-ratio` | the share of failed requests is above this | `0.01` or `1%` |
+| `--max-p95` | the 95th percentile response time is above this | `500ms`, `2s` (a plain number is milliseconds) |
+| `--max-p99` | the 99th percentile response time is above this | `2s` |
+| `--min-rps` | the average requests per second over the run is below this | `100` |
+
+```shell
+chainbench start --profile evm.light --users 50 --workers 2 --test-time 5m --target https://node-url --headless --autoquit \
+  --max-fail-ratio 1% --max-p95 500ms --min-rps 100
+```
+
+Each threshold prints a line at the end of the run, which is also written to `report.log`:
+```
+CHECK PASSED: fail ratio was 0.12% (threshold: at most 1.00%)
+CHECK FAILED: p95 was 640 ms (threshold: at most 500 ms)
+CHECK PASSED: requests per second was 132.40 (threshold: at least 100.00)
+```
+
+A threshold also fails if the run made no requests. Thresholds can be set in the [config file](#config-file) too, e.g.
+`max-p95 = "500ms"`.
+
+Exit codes of `chainbench start`:
+- `0`: the run finished, and met every threshold that was set. Failed requests alone don't change the exit code.
+- `3`: the test data could not be prepared, so the run didn't start.
+- `4`: the run missed one or more thresholds.
 
 ### Monitors
 Monitors are separate processes that run during the test to collect or process some additional data and metrics relevant to the test.
