@@ -88,9 +88,9 @@ def get_url_domain(target_url: str) -> str:
     return URL(target_url).host
 
 
-def get_target_client_version(target_url: str) -> str:
+def get_target_client_version(target_url: str, timeout: int = 360) -> str:
     """Get client version from target URL."""
-    http = HttpClient(target_url, error_level=HttpErrorLevel.ClientError)
+    http = HttpClient(target_url, timeout=timeout, error_level=HttpErrorLevel.ClientError)
 
     def _get_version_rpc(_method: str, _path: str) -> str:
         try:
@@ -158,6 +158,9 @@ class LocustOptions:
     test_data_file: Path | None = None
     save_test_data: Path | None = None
     thresholds: Thresholds = field(default_factory=Thresholds)
+    summary_file: Path | None = None
+    summary_profile: str | None = None
+    summary_shape: str | None = None
 
     # The commands are argument lists passed to subprocess.Popen as they are, so paths with spaces, quotes or
     # backslashes reach Locust unchanged on every platform
@@ -194,8 +197,14 @@ class LocustOptions:
             command += ["--test-data-file", str(self.test_data_file)]
         if self.save_test_data is not None:
             command += ["--save-test-data", str(self.save_test_data)]
-        # The master checks the thresholds when it quits
+        # The master checks the thresholds and writes the summary when it quits
         command += self.thresholds.locust_args()
+        if self.summary_file is not None:
+            command += ["--summary-file", str(self.summary_file)]
+            if self.summary_profile is not None:
+                command += ["--summary-profile", self.summary_profile]
+            if self.summary_shape is not None:
+                command += ["--summary-shape", self.summary_shape]
 
         return command + self.get_extra_options()
 

@@ -97,9 +97,22 @@ class Thresholds:
 class CheckResult:
     passed: bool
     description: str
+    name: str = ""
+    value: float | None = None
+    threshold: float | None = None
+    comparison: str = ""  # "<=" or ">=": how value must compare to threshold to pass
 
     def __str__(self) -> str:
         return f"CHECK {'PASSED' if self.passed else 'FAILED'}: {self.description}"
+
+    def to_json(self) -> dict[str, t.Any]:
+        return {
+            "name": self.name,
+            "passed": self.passed,
+            "value": self.value,
+            "threshold": self.threshold,
+            "comparison": self.comparison,
+        }
 
 
 class _Stats(t.Protocol):
@@ -116,24 +129,36 @@ def _ms(value: float) -> str:
     return f"{value:g} ms"
 
 
+def _percent(value: float) -> str:
+    return f"{value * 100:.2f}%"
+
+
+def _rps(value: float) -> str:
+    return f"{value:.2f}"
+
+
 def check_thresholds(thresholds: Thresholds, total: _Stats) -> list[CheckResult]:
     """Check the aggregated stats of a run against each threshold that is set."""
-    checks: list[tuple[str, float | None, t.Callable[[], float], t.Callable[[float], str], bool]] = [
-        ("fail ratio", thresholds.max_fail_ratio, lambda: total.fail_ratio, lambda v: f"{v * 100:.2f}%", True),
-        ("p95", thresholds.max_p95, lambda: total.get_response_time_percentile(0.95), _ms, True),
-        ("p99", thresholds.max_p99, lambda: total.get_response_time_percentile(0.99), _ms, True),
-        ("requests per second", thresholds.min_rps, lambda: total.total_rps, lambda v: f"{v:.2f}", False),
+    # (key used in summary.json, name in messages, threshold, measure, format, whether the threshold is a maximum)
+    checks: list[tuple[str, str, float | None, t.Callable[[], float], t.Callable[[float], str], bool]] = [
+        ("max_fail_ratio", "fail ratio", thresholds.max_fail_ratio, lambda: total.fail_ratio, _percent, True),
+        ("max_p95", "p95", thresholds.max_p95, lambda: total.get_response_time_percentile(0.95), _ms, True),
+        ("max_p99", "p99", thresholds.max_p99, lambda: total.get_response_time_percentile(0.99), _ms, True),
+        ("min_rps", "requests per second", thresholds.min_rps, lambda: total.total_rps, _rps, False),
     ]
     results: list[CheckResult] = []
-    for name, limit, measure, show, is_max in checks:
+    for key, name, limit, measure, show, is_max in checks:
         if limit is None:
             continue
         bound = f"{'at most' if is_max else 'at least'} {show(limit)}"
+        comparison = "<=" if is_max else ">="
         if total.num_requests == 0:
             # A run that made no requests says nothing about the endpoint, so it does not pass
-            results.append(CheckResult(False, f"{name}: no requests were made (threshold: {bound})"))
+            description = f"{name}: no requests were made (threshold: {bound})"
+            results.append(CheckResult(False, description, key, None, limit, comparison))
             continue
         value = measure()
         passed = value <= limit if is_max else value >= limit
-        results.append(CheckResult(passed, f"{name} was {show(value)} (threshold: {bound})"))
+        description = f"{name} was {show(value)} (threshold: {bound})"
+        results.append(CheckResult(passed, description, key, value, limit, comparison))
     return results

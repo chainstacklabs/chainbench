@@ -39,6 +39,7 @@ from chainbench.util.event import TEST_DATA_EXIT_CODE
 from chainbench.util.monitor import monitors
 from chainbench.util.notify import NoopNotifier, Notifier
 from chainbench.util.rng import DEFAULT_SEED
+from chainbench.util.summary import SUMMARY_FILE_NAME
 from chainbench.util.thresholds import THRESHOLDS_EXIT_CODE, Duration, Ratio, Thresholds
 
 # Default values for arguments
@@ -569,6 +570,9 @@ def start(
         test_data_file=test_data_file.resolve() if test_data_file else None,
         save_test_data=save_test_data.resolve() if save_test_data else None,
         thresholds=Thresholds(max_fail_ratio=max_fail_ratio, max_p95=max_p95, max_p99=max_p99, min_rps=min_rps),
+        summary_file=results_path / SUMMARY_FILE_NAME,
+        summary_profile=None if method else profile,
+        summary_shape=shape,
     )
     # Start the Locust master
     master_args = locust_options.get_master_command()
