@@ -27,6 +27,11 @@ from chainbench.util.rng import (
     set_run_seed,
     set_worker_rank,
 )
+from chainbench.util.thresholds import (
+    THRESHOLDS_EXIT_CODE,
+    Thresholds,
+    check_thresholds,
+)
 from chainbench.util.timer import Timer
 
 logger = logging.getLogger(__name__)
@@ -123,6 +128,14 @@ def cli_custom_arguments(parser: LocustArgumentParser):
         "user count and worker count pick the same test data and parameters.",
         include_in_web_ui=False,
     )
+    # Thresholds, checked by the master when it quits. Response times are in milliseconds.
+    for name, help_text in (
+        ("--max-fail-ratio", "Exit with code 4 if the share of failed requests is above this ratio (0 to 1)."),
+        ("--max-p95", "Exit with code 4 if the 95th percentile response time of all requests is above this, in ms."),
+        ("--max-p99", "Exit with code 4 if the 99th percentile response time of all requests is above this, in ms."),
+        ("--min-rps", "Exit with code 4 if the average requests per second of the run is below this."),
+    ):
+        parser.add_argument(name, type=float, default=None, help=help_text, include_in_web_ui=False)
 
 
 def get_dispatch_ranks(client_ids: t.Iterable[str]) -> dict[str, int]:
@@ -629,9 +642,29 @@ def on_test_stop(environment: Environment, **_kwargs):
         logger.info("Master: The test is stopped")
 
 
+def on_quitting(environment: Environment, **_kwargs):
+    """Check the run against the thresholds set on the command line, and set the exit code if it missed any."""
+    if isinstance(environment.runner, WorkerRunner) or environment.parsed_options is None:
+        return
+    if environment.process_exit_code is not None:
+        # The run already failed, e.g. the test data could not be prepared; keep that exit code
+        return
+    thresholds = Thresholds.from_options(environment.parsed_options)
+    if not thresholds.is_set():
+        return
+    results = check_thresholds(thresholds, environment.stats.total)
+    for result in results:
+        # Printed so it shows in the console, which only gets the stats when the master logs to a file
+        print(result, flush=True)
+        logger.info(result)
+    if not all(result.passed for result in results):
+        environment.process_exit_code = THRESHOLDS_EXIT_CODE
+
+
 def setup_event_listeners():
     install_task_picker()
     events.init_command_line_parser.add_listener(cli_custom_arguments)
     events.test_start.add_listener(on_test_start)
     events.test_stop.add_listener(on_test_stop)
     events.init.add_listener(on_init)
+    events.quitting.add_listener(on_quitting)

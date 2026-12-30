@@ -12,6 +12,7 @@ from chainbench.util.http import (
     JsonRpcError,
 )
 from chainbench.util.notify import NoopNotifier, Notifier
+from chainbench.util.thresholds import Thresholds
 
 
 def get_base_path(src_path: str | Path) -> Path:
@@ -156,6 +157,7 @@ class LocustOptions:
     seed: int | None = None
     test_data_file: Path | None = None
     save_test_data: Path | None = None
+    thresholds: Thresholds = field(default_factory=Thresholds)
 
     # The commands are argument lists passed to subprocess.Popen as they are, so paths with spaces, quotes or
     # backslashes reach Locust unchanged on every platform
@@ -192,6 +194,8 @@ class LocustOptions:
             command += ["--test-data-file", str(self.test_data_file)]
         if self.save_test_data is not None:
             command += ["--save-test-data", str(self.save_test_data)]
+        # The master checks the thresholds when it quits
+        command += self.thresholds.locust_args()
 
         return command + self.get_extra_options()
 

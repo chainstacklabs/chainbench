@@ -19,6 +19,11 @@ autoquit = true
 # seed = 42  # same seed, users and workers give the same requests; see "Random Seed" in the README
 # save-test-data = "test-data/ethereum-s.json"
 # test-data-file = "test-data/ethereum-s.json"
+# Thresholds: chainbench start exits with code 4 if the run misses any of them (see "Thresholds and Exit Codes")
+# max-fail-ratio = "1%"  # or 0.01
+# max-p95 = "500ms"  # a plain number is milliseconds
+# max-p99 = "2s"
+# min-rps = 100
 
 [discover]
 clients = "geth,erigon"  # a comma-separated string, not a TOML list

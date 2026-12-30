@@ -55,6 +55,10 @@ class OptionalInt(_BlankIsNone, click.types.IntParamType):
     pass
 
 
+class OptionalFloat(_BlankIsNone, click.FloatRange):
+    pass
+
+
 class OptionalPath(_BlankIsNone, click.Path):
     pass
 

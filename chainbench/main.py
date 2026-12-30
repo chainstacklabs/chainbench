@@ -26,6 +26,7 @@ from chainbench.util.cli import (
 from chainbench.util.config import (
     ConfigCommand,
     OptionalChoice,
+    OptionalFloat,
     OptionalInt,
     OptionalPath,
     OptionalStr,
@@ -38,6 +39,7 @@ from chainbench.util.event import TEST_DATA_EXIT_CODE
 from chainbench.util.monitor import monitors
 from chainbench.util.notify import NoopNotifier, Notifier
 from chainbench.util.rng import DEFAULT_SEED
+from chainbench.util.thresholds import THRESHOLDS_EXIT_CODE, Duration, Ratio, Thresholds
 
 # Default values for arguments
 MASTER_HOST = "127.0.0.1"
@@ -289,6 +291,32 @@ def resolve_profile_selection(
     type=OptionalPath(dir_okay=False, file_okay=True, writable=True, path_type=Path),
     help="Save the test data used by this run to a file, to reuse in later runs with --test-data-file.",
 )
+@click.option(
+    "--max-fail-ratio",
+    default=None,
+    type=Ratio(),
+    help="Threshold: exit with code 4 if the share of failed requests is above this, e.g. 0.01 or 1%.",
+)
+@click.option(
+    "--max-p95",
+    default=None,
+    type=Duration(),
+    help="Threshold: exit with code 4 if the 95th percentile response time of all requests is above this, "
+    "e.g. 500ms or 2s. A plain number is milliseconds.",
+)
+@click.option(
+    "--max-p99",
+    default=None,
+    type=Duration(),
+    help="Threshold: exit with code 4 if the 99th percentile response time of all requests is above this, "
+    "e.g. 500ms or 2s. A plain number is milliseconds.",
+)
+@click.option(
+    "--min-rps",
+    default=None,
+    type=OptionalFloat(min=0),
+    help="Threshold: exit with code 4 if the average requests per second over the run is below this.",
+)
 @click.pass_context
 def start(
     ctx: Context,
@@ -328,6 +356,10 @@ def start(
     seed: int = DEFAULT_SEED,
     test_data_file: Path | None = None,
     save_test_data: Path | None = None,
+    max_fail_ratio: float | None = None,
+    max_p95: float | None = None,
+    max_p99: float | None = None,
+    min_rps: float | None = None,
 ) -> None:
     # method, --profile-path and --profile are alternatives; one typed on the command line beats the config file
     selectors = drop_config_values_overridden_by_cli(ctx, ["method", "profile_path", "profile"])
@@ -536,6 +568,7 @@ def start(
         seed=seed,
         test_data_file=test_data_file.resolve() if test_data_file else None,
         save_test_data=save_test_data.resolve() if save_test_data else None,
+        thresholds=Thresholds(max_fail_ratio=max_fail_ratio, max_p95=max_p95, max_p99=max_p99, min_rps=min_rps),
     )
     # Start the Locust master
     master_args = locust_options.get_master_command()
@@ -594,9 +627,14 @@ def start(
         process.join()
 
     if autoquit:
-        ctx.obj.master.wait()
+        master_exit_code = ctx.obj.master.wait()
         click.echo("Quitting...")
         ctx.obj.master.terminate()
+
+    if master_exit_code == THRESHOLDS_EXIT_CODE:
+        ctx.obj.notifier.notify(title="Test failed", message=f"Thresholds missed for {profile}")
+        click.echo("The run missed one or more thresholds, see CHECK FAILED above.", err=True)
+        sys.exit(THRESHOLDS_EXIT_CODE)
 
     ctx.obj.notifier.notify(title="Test finished", message=f"Test finished for {profile}", tags=["tada"])
 
