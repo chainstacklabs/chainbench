@@ -17,6 +17,8 @@ from chainbench.test_data.blockchain import BlockNotFoundError, InvalidBlockErro
 from chainbench.test_data.evm import ChainId
 from chainbench.test_data.file import TestDataFile, TestDataFileError
 from chainbench.user.common import all_methods
+from chainbench.util import summary
+from chainbench.util.cli import get_target_client_version
 from chainbench.util.rng import (
     DEFAULT_SEED,
     derive_seed,
@@ -29,6 +31,7 @@ from chainbench.util.rng import (
 )
 from chainbench.util.thresholds import (
     THRESHOLDS_EXIT_CODE,
+    CheckResult,
     Thresholds,
     check_thresholds,
 )
@@ -48,6 +51,10 @@ BLOCK_BATCH_SIZE = 100
 BLOCK_BATCH_BYTES = 16 * 1024 * 1024
 BLOCK_BATCHES_IN_FLIGHT = 4
 BLOCK_DELIVERY_TIMEOUT = 60  # seconds to wait for a worker to confirm a batch
+# For summary.json: timeout of each request asking the target for its client version, and how long the summary waits
+# for the answer when the run ends
+CLIENT_VERSION_TIMEOUT = 10
+CLIENT_VERSION_WAIT = 5
 
 
 class TestDataDeliveryError(Exception):
@@ -136,6 +143,19 @@ def cli_custom_arguments(parser: LocustArgumentParser):
         ("--min-rps", "Exit with code 4 if the average requests per second of the run is below this."),
     ):
         parser.add_argument(name, type=float, default=None, help=help_text, include_in_web_ui=False)
+    parser.add_argument(
+        "--summary-file",
+        type=str,
+        default=None,
+        help="Write the run's details and results to this JSON file when the master quits.",
+        include_in_web_ui=False,
+    )
+    parser.add_argument(
+        "--summary-profile", type=str, default=None, help="Profile name for --summary-file.", include_in_web_ui=False
+    )
+    parser.add_argument(
+        "--summary-shape", type=str, default=None, help="Shape name for --summary-file.", include_in_web_ui=False
+    )
 
 
 def get_dispatch_ranks(client_ids: t.Iterable[str]) -> dict[str, int]:
@@ -605,6 +625,11 @@ def on_init(environment: Environment, **_kwargs):
                 logger.info(f"Web UI started at: " f"http://{environment.runner.master_bind_host}:8089")
             if getattr(environment.parsed_options, "use_latest_blocks", False):
                 gevent.spawn(get_block_worker, environment.runner)
+            summary.run_context.chain_ids.update(test_data.get("chain_id", {}))
+            summary.run_context.record_test_data(environment.runner.user_classes)
+            if getattr(environment.parsed_options, "summary_file", None) and environment.host:
+                # In the background, so a slow answer doesn't hold up the test
+                summary.run_context.client_version_greenlet = gevent.spawn(fetch_client_version, environment.host)
 
 
 def on_test_start(environment: Environment, **_kwargs):
@@ -642,16 +667,50 @@ def on_test_stop(environment: Environment, **_kwargs):
         logger.info("Master: The test is stopped")
 
 
+def fetch_client_version(host: str) -> None:
+    if not host.startswith(("http://", "https://")):
+        return
+    try:
+        summary.run_context.client_version = get_target_client_version(host, timeout=CLIENT_VERSION_TIMEOUT)
+    except Exception as e:
+        logger.warning(f"Could not get the target's client version: {e.__class__.__name__}")
+        summary.run_context.client_version = "unknown"
+
+
 def on_quitting(environment: Environment, **_kwargs):
-    """Check the run against the thresholds set on the command line, and set the exit code if it missed any."""
+    """Check the run against the thresholds set on the command line, and write the summary file."""
     if isinstance(environment.runner, WorkerRunner) or environment.parsed_options is None:
         return
+    results = check_run_thresholds(environment)
+    summary_file = getattr(environment.parsed_options, "summary_file", None)
+    if summary_file:
+        greenlet = summary.run_context.client_version_greenlet
+        if greenlet is not None and not greenlet.ready():
+            greenlet.join(timeout=CLIENT_VERSION_WAIT)
+            if not greenlet.ready():
+                greenlet.kill(block=False)
+                summary.run_context.client_version = "unknown"
+        try:
+            summary.write_summary(environment, Path(summary_file), results)
+            logger.info(f"Summary saved to {summary_file}")
+        except Exception as e:
+            # The results are in the other reports too, so a failed summary does not fail the run
+            logger.error(f"Could not write {summary_file}: {e.__class__.__name__}: {e}")
+            logger.debug(traceback.format_exc())
+            print(f"WARNING: Could not write {summary_file}: {e.__class__.__name__}: {e}", flush=True)
+
+
+def check_run_thresholds(environment: Environment) -> list[CheckResult] | None:
+    """Check the run against the thresholds set on the command line, and set the exit code if it missed any.
+
+    Returns the results, or None if no thresholds were set or the run had already failed.
+    """
     if environment.process_exit_code is not None:
         # The run already failed, e.g. the test data could not be prepared; keep that exit code
-        return
+        return None
     thresholds = Thresholds.from_options(environment.parsed_options)
     if not thresholds.is_set():
-        return
+        return None
     results = check_thresholds(thresholds, environment.stats.total)
     for result in results:
         # Printed so it shows in the console, which only gets the stats when the master logs to a file
@@ -659,6 +718,7 @@ def on_quitting(environment: Environment, **_kwargs):
         logger.info(result)
     if not all(result.passed for result in results):
         environment.process_exit_code = THRESHOLDS_EXIT_CODE
+    return results
 
 
 def setup_event_listeners():
@@ -668,3 +728,8 @@ def setup_event_listeners():
     events.test_stop.add_listener(on_test_stop)
     events.init.add_listener(on_init)
     events.quitting.add_listener(on_quitting)
+    events.request.add_listener(summary.on_request)
+    events.report_to_master.add_listener(summary.on_report_to_master)
+    events.worker_report.add_listener(summary.on_worker_report)
+    events.test_start.add_listener(summary.on_test_start)
+    events.test_stop.add_listener(summary.on_test_stop)

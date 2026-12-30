@@ -313,12 +313,62 @@ CHECK PASSED: requests per second was 132.40 (threshold: at least 100.00)
 ```
 
 A threshold also fails if the run made no requests. Thresholds can be set in the [config file](#config-file) too, e.g.
-`max-p95 = "500ms"`.
+`max-p95 = "500ms"`. Their results are also recorded in the run's [summary](#run-summary).
 
 Exit codes of `chainbench start`:
 - `0`: the run finished, and met every threshold that was set. Failed requests alone don't change the exit code.
 - `3`: the test data could not be prepared, so the run didn't start.
 - `4`: the run missed one or more thresholds.
+
+### Run Summary
+Each run writes `summary.json` to its results directory, next to Locust's reports. It records what was run and how it
+went in one file, for CI checks, dashboards and comparing runs. It is written when the run ends, including runs that miss
+a threshold, but not when the test data could not be prepared (exit code 3), because the run did not start.
+
+```json
+{
+  "schema": 1,
+  "chainbench_version": "0.9.0",
+  "run": {
+    "profile": "evm.light", "method": null, "shape": null,
+    "users": 50, "spawn_rate": 10.0, "workers": 2, "test_time_s": 600, "seed": 42, "batch": false, "batch_size": 10,
+    "started_at": "2026-12-30T10:00:01+00:00", "stopped_at": "2026-12-30T10:10:01+00:00", "duration_s": 600.0
+  },
+  "target": {"host": "node.example.com", "client_version": "Geth/v1.14.0-stable/linux-amd64/go1.22.2", "chain_id": 1},
+  "test_data": {
+    "source": "fetched", "size": "S", "block_range": {"start": 21000000, "end": 21000099}, "reference_host": null
+  },
+  "stats": {
+    "total": {
+      "requests": 120000, "failures": 240, "fail_ratio": 0.002, "rps": 200.0,
+      "avg_ms": 85.2, "min_ms": 12.1, "max_ms": 2400.0, "p50_ms": 60, "p90_ms": 150, "p95_ms": 210, "p99_ms": 640
+    },
+    "requests": [
+      {"type": "POST", "name": "eth_call", "requests": 40000, "failures": 200, "fail_ratio": 0.005, "rps": 66.67, "...": "..."}
+    ]
+  },
+  "errors": {
+    "failed_requests": 240, "rate_limited": 180,
+    "by_http_status": {"200": 60, "429": 180},
+    "by_json_rpc_code": {"-32000": 60}
+  },
+  "checks": {
+    "passed": true,
+    "results": [{"name": "max_p95", "passed": true, "value": 210, "threshold": 500.0, "comparison": "<="}]
+  }
+}
+```
+
+| Field | Contents |
+| ----- | -------- |
+| `schema` | Version of this format. It changes when a field is removed or changes meaning; new fields may be added without a change. |
+| `chainbench_version` | Version of Chainbench that ran the test. |
+| `run` | The options the run was started with: `profile` (null for a method run), `method` (null for a profile run), `shape`, `users`, `spawn_rate`, `workers`, `test_time_s`, `seed`, `batch` and `batch_size`. Then `started_at` and `stopped_at` (UTC) and `duration_s`. |
+| `target` | `host`: host and port of the target only. The full URL is never written, because it may contain an API key. `client_version`: as reported by the node (`unknown` if it doesn't say, null for WebSocket targets). `chain_id`: for EVM chains. |
+| `test_data` | `source`: `fetched`, `latest_blocks`, `file` or `none` (the profile uses no test data). `size` and `block_range`: the test data the run used (with latest blocks, the range when the run started). `reference_host`: host of `--ref-url`, when given. `file`: name and SHA-256 of `--test-data-file`, when given. |
+| `stats` | `total` for all requests, and `requests` with one entry per request type and name, as in Locust's stats: `requests`, `failures`, `fail_ratio` (0 to 1), `rps` (average over the run), and response times in milliseconds: `avg_ms`, `min_ms`, `max_ms`, `p50_ms`, `p90_ms`, `p95_ms`, `p99_ms`. |
+| `errors` | Failed requests by HTTP status (`no response` for connection errors and timeouts) and by JSON-RPC error code, which is often returned with HTTP status 200. `rate_limited` is the number of HTTP 429 responses. Locust's failure messages are in `report.csv_failures.csv`. |
+| `checks` | Results of the [thresholds](#thresholds-and-exit-codes), or null if none were set. Each result has the threshold's `name` (`max_fail_ratio`, `max_p95`, `max_p99`, `min_rps`), whether it `passed`, the measured `value` (null if the run made no requests), the `threshold`, and the `comparison` the value had to meet. |
 
 ### Monitors
 Monitors are separate processes that run during the test to collect or process some additional data and metrics relevant to the test.
